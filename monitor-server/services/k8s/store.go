@@ -214,6 +214,14 @@ func sameAppliedRegistration(current, input Registration, seed string) bool {
 // row. The callback always sees the latest committed node configurations; all
 // node moves and their version changes are committed together.
 func (s Store) UpdateLogAgentConfigs(ctx context.Context, cluster string, update func(map[string]LogAgentConfig) (map[string]LogAgentConfig, error)) error {
+	return s.UpdateLogAgentConfigsWithPolicies(ctx, cluster, func(configs map[string]LogAgentConfig, _ LogTargetPolicies) (map[string]LogAgentConfig, error) {
+		return update(configs)
+	})
+}
+
+// UpdateLogAgentConfigsWithPolicies keeps durable rules and runtime assignments
+// in one transaction. Backfill happens before any callback can revoke targets.
+func (s Store) UpdateLogAgentConfigsWithPolicies(ctx context.Context, cluster string, update func(map[string]LogAgentConfig, LogTargetPolicies) (map[string]LogAgentConfig, error)) error {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -266,7 +274,18 @@ func (s Store) UpdateLogAgentConfigs(ctx context.Context, cluster string, update
 	if err != nil {
 		return err
 	}
-	updated, err := update(cloneLogAgentConfigs(original))
+	storedPolicies, err := loadLogTargetPolicies(ctx, tx, cluster)
+	if err != nil {
+		return err
+	}
+	policies := LogTargetPolicies{}
+	for key, policy := range storedPolicies {
+		policies[key] = policyFromLogTarget(LogTarget{ID: policy.ID, Rules: policy.Rules, ExcludeGlobs: policy.ExcludeGlobs})
+	}
+	if err = policies.backfill(original); err != nil {
+		return err
+	}
+	updated, err := update(cloneLogAgentConfigs(original), policies)
 	if err != nil {
 		return err
 	}
@@ -281,6 +300,12 @@ func (s Store) UpdateLogAgentConfigs(ctx context.Context, cluster string, update
 		updated[node] = config
 	}
 	updated, _ = applyLogAgentVersions(original, updated)
+	if err = policies.backfill(updated); err != nil {
+		return err
+	}
+	if err = saveLogTargetPolicies(ctx, tx, cluster, storedPolicies, policies); err != nil {
+		return err
+	}
 	for node, config := range updated {
 		before, exists := original[node]
 		if (exists && before.Version == config.Version) || (!exists && len(config.Targets) == 0) {
@@ -302,14 +327,26 @@ func (s Store) SaveLogAgentConfig(ctx context.Context, cluster, node string, c L
 	if err := ValidateLogAgentConfig(c); err != nil {
 		return err
 	}
-	return s.UpdateLogAgentConfigs(ctx, cluster, func(configs map[string]LogAgentConfig) (map[string]LogAgentConfig, error) {
+	return s.UpdateLogAgentConfigsWithPolicies(ctx, cluster, func(configs map[string]LogAgentConfig, policies LogTargetPolicies) (map[string]LogAgentConfig, error) {
 		current := configs[node]
-		c = versionLogRules(current, c)
+		baseline := LogAgentConfig{}
+		for _, target := range current.Targets {
+			baseline.Targets = append(baseline.Targets, policies.apply(target))
+		}
+		c = versionLogRules(baseline, c)
 		if sameLogTargets(current.Targets, c.Targets) {
 			return configs, nil
 		}
 		if c.Version != current.Version+1 {
 			return nil, ErrConflict
+		}
+		for _, target := range c.Targets {
+			if key, eligible := logTargetPolicyKey(target); eligible {
+				if err := validateLogPolicyEdit(configs, node, target, policies); err != nil {
+					return nil, err
+				}
+				policies[key] = policyFromLogTarget(target)
+			}
 		}
 		configs[node] = c
 		return configs, nil

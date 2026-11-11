@@ -85,6 +85,10 @@ func (s persistentSource) Snapshot(ctx context.Context, cluster string) (*Snapsh
 type AtomicLogAgentPersistence interface {
 	UpdateLogAgentConfigs(context.Context, string, func(map[string]LogAgentConfig) (map[string]LogAgentConfig, error)) error
 }
+
+type PolicyLogAgentPersistence interface {
+	UpdateLogAgentConfigsWithPolicies(context.Context, string, func(map[string]LogAgentConfig, LogTargetPolicies) (map[string]LogAgentConfig, error)) error
+}
 type logConfigSnapshot struct {
 	Persistence
 	configs map[string]LogAgentConfig
@@ -140,16 +144,23 @@ func reconcileLogAgents(ctx context.Context, persistence Persistence, cluster, n
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	if atomic, ok := persistence.(AtomicLogAgentPersistence); ok {
-		return atomic.UpdateLogAgentConfigs(ctx, cluster, func(configs map[string]LogAgentConfig) (map[string]LogAgentConfig, error) {
+	if durable, ok := persistence.(PolicyLogAgentPersistence); ok {
+		return durable.UpdateLogAgentConfigsWithPolicies(ctx, cluster, func(configs map[string]LogAgentConfig, policies LogTargetPolicies) (map[string]LogAgentConfig, error) {
 			memory := &logConfigSnapshot{Persistence: persistence, configs: configs}
-			err := reconcileResolvedLogAgents(ctx, memory, cluster, namespace, snapshot, resolved)
+			err := reconcileResolvedLogAgents(ctx, memory, cluster, namespace, snapshot, resolved, policies)
 			return memory.configs, err
 		})
 	}
-	return reconcileResolvedLogAgents(ctx, persistence, cluster, namespace, snapshot, resolved)
+	if atomic, ok := persistence.(AtomicLogAgentPersistence); ok {
+		return atomic.UpdateLogAgentConfigs(ctx, cluster, func(configs map[string]LogAgentConfig) (map[string]LogAgentConfig, error) {
+			memory := &logConfigSnapshot{Persistence: persistence, configs: configs}
+			err := reconcileResolvedLogAgents(ctx, memory, cluster, namespace, snapshot, resolved, nil)
+			return memory.configs, err
+		})
+	}
+	return reconcileResolvedLogAgents(ctx, persistence, cluster, namespace, snapshot, resolved, nil)
 }
-func reconcileResolvedLogAgents(ctx context.Context, persistence Persistence, cluster, namespace string, snapshot *Snapshot, resolved resolvedLogTargets) error {
+func reconcileResolvedLogAgents(ctx context.Context, persistence Persistence, cluster, namespace string, snapshot *Snapshot, resolved resolvedLogTargets, policies LogTargetPolicies) error {
 
 	store, ok := persistence.(LogAgentPersistence)
 	if !ok || snapshot == nil {
@@ -190,7 +201,7 @@ func reconcileResolvedLogAgents(ctx context.Context, persistence Persistence, cl
 	if resolved != nil {
 		autoChanged := false
 		for _, container := range snapshot.Containers {
-			if container.InstanceID == "" {
+			if container.InstanceID == "" || container.Node == "" {
 				continue
 			}
 			target, resolveErr := resolved.Resolve(ctx, container)
@@ -220,6 +231,7 @@ func reconcileResolvedLogAgents(ctx context.Context, persistence Persistence, cl
 					existingConfig.Targets = filtered
 					configs[node] = existingConfig
 				}
+				target = policies.apply(target)
 				config := configs[container.Node]
 				beforeTargets := append([]LogTarget(nil), config.Targets...)
 				found := false

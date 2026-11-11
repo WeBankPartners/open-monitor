@@ -136,6 +136,7 @@ func logStoreReadSteps(t *testing.T, enabled bool, namespaces []string, config L
 		{match: "FROM k8s_metric_source", columns: []string{"enabled"}, rows: [][]driver.Value{{enabled}}},
 		{match: "FROM k8s_namespace_source", columns: []string{"namespace"}, rows: scopes},
 		{match: "FROM k8s_log_agent_config", columns: []string{"node_name", "version", "config"}, rows: [][]driver.Value{{"node-a", int64(config.Version), raw}}},
+		{match: "FROM k8s_log_target_policy", columns: []string{"namespace", "workload_type", "workload_name", "pod_name", "container_name", "policy"}},
 	}
 }
 func TestLogConfigStoreRejectsStaleWrite(t *testing.T) {
@@ -222,6 +223,7 @@ func TestLogConfigStoreBindsJSONAsText(t *testing.T) {
 		{match: "FROM k8s_metric_source", columns: []string{"enabled"}, rows: [][]driver.Value{{true}}},
 		{match: "FROM k8s_namespace_source", columns: []string{"namespace"}, rows: [][]driver.Value{{"sit-a"}}},
 		{match: "FROM k8s_log_agent_config", columns: []string{"node_name", "version", "config"}},
+		{match: "FROM k8s_log_target_policy", columns: []string{"namespace", "workload_type", "workload_name", "pod_name", "container_name", "policy"}},
 		{match: "INSERT INTO k8s_log_agent_config", check: func(args []driver.NamedValue) {
 			if len(args) != 4 {
 				t.Fatalf("argument count: %d", len(args))
