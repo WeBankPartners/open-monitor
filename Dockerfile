@@ -1,4 +1,4 @@
-FROM  ccr.ccs.tencentyun.com/webankpartners/wecube-prometheus:v1.4
+FROM  public-mirror.nysupport.wiki:8443/wecube/wecube-prometheus:v1.4
 LABEL maintainer = "Webank CTB Team"
 
 ENV JAVA_HOME=/opt/jdk
