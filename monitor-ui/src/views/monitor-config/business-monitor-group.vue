@@ -1339,11 +1339,17 @@ export default {
         await this.getDefaultConfig(val, type)
       }
       // get source Endpoint
-      const sourceApi = this.$root.apiCenter.getEndpointsByType + '/' + this.targetId + '/endpoint/' + type
+      const endpointApi = this.$root.apiCenter.getEndpointsByType + '/' + this.targetId + '/endpoint/'
+      const sourceApi = endpointApi + type
       this.request('GET', sourceApi, '', responseData => {
         this.sourceEndpoints = responseData
+        if (val === 'pod' && type === 'host') {
+          this.request('GET', endpointApi + 'pod?agentOnly=true', '', podEndpoints => {
+            this.sourceEndpoints = [...responseData, ...podEndpoints]
+          }, {isNeedloading: false})
+        }
       }, {isNeedloading: false})
-      const targetApi = this.$root.apiCenter.getEndpointsByType + '/' + this.targetId + '/endpoint/' + val
+      const targetApi = endpointApi + val
       this.request('GET', targetApi, '', responseData => {
         this.targetEndpoints = responseData
       }, {isNeedloading: false})

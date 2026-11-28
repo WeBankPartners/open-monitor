@@ -90,7 +90,7 @@
                 >
                   <span style="color:red">{{obj.type}}:</span>
                   {{obj.option_text.length > 40 ? obj.option_text.substring(0,40) + '...' : obj.option_text}}
-                  <span v-if="obj.managed"> · {{ $t('m_log_policy_managed') }}</span>
+                  <span v-if="obj.managed"> · {{ $t('m_kubernetes_pod_auto_associated') }}</span>
                 </Tag>
                 <div slot="content" style="white-space: normal;max-width:200px;word-break: break-all;">
                   {{obj.option_text}}

@@ -119,7 +119,7 @@
   "m_callback_mode": "Callback Mode",
   "m_manual": "Manual Trigger",
   "m_auto": "Automatic Trigger",
-  "m_log_policy_managed": "Managed by log policy",
+  "m_kubernetes_pod_auto_associated": "Automatically associated by Kubernetes monitoring",
   "m_kubernetes_namespace": "Namespace",
   "m_group_name": "Group",
   "m_group_mgmt": "Group Management",

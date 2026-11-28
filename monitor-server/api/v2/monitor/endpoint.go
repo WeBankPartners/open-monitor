@@ -115,7 +115,7 @@ func UpdateEndpoint(c *gin.Context) {
 		return
 	}
 	if endpointObj.MonitorType == "pod" && db.IsKubernetesLogEndpointGUID(endpointObj.Guid) {
-		err = fmt.Errorf("automatically discovered Kubernetes log endpoints are managed by their log policy")
+		err = fmt.Errorf("automatically discovered Kubernetes endpoints are managed by Kubernetes")
 		return
 	}
 	var newEndpoint models.EndpointNewTable

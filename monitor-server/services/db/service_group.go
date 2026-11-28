@@ -213,13 +213,14 @@ func getCreateServiceGroupAction(param *models.ServiceGroupTable, operator strin
 }
 
 func getUpdateServiceEndpointAction(serviceGroupGuid, nowTime, operator string, endpoint []string) (actions []*Action) {
-	// The submitted list replaces manual bindings. Log policies retain their own bindings.
+	// The submitted list replaces manual bindings only.
 	actions = append(actions, &Action{Sql: `delete from endpoint_service_rel where service_group=?
+		and left(guid,?)<>?
 		and not exists (select 1 from log_metric_endpoint_rel r
 			join kubernetes_log_policy_path pp on pp.monitor_guid=r.log_metric_monitor
 			join kubernetes_log_policy p on p.guid=pp.policy_guid
 			where r.source_endpoint=endpoint_service_rel.endpoint and p.service_group=endpoint_service_rel.service_group)`,
-		Param: []interface{}{serviceGroupGuid}})
+		Param: []interface{}{serviceGroupGuid, len(kubernetesBusinessRelationPrefix), kubernetesBusinessRelationPrefix}})
 	if len(endpoint) == 0 {
 		return actions
 	}
@@ -346,7 +347,7 @@ func getDeleteServiceGroupAction(serviceGroupGuid string, subNodeList []string) 
 	return actions
 }
 
-func ListServiceGroupEndpoint(serviceGroup, monitorType string) (result []*models.ServiceGroupEndpointListObj, err error) {
+func ListServiceGroupEndpoint(serviceGroup, monitorType string, agentOnly bool) (result []*models.ServiceGroupEndpointListObj, err error) {
 	var guidList []string
 	guidList, err = fetchGlobalServiceGroupChildGuidList(serviceGroup)
 	if err != nil {
@@ -354,7 +355,13 @@ func ListServiceGroupEndpoint(serviceGroup, monitorType string) (result []*model
 	}
 	result = []*models.ServiceGroupEndpointListObj{}
 	var endpointServiceRel []*models.EndpointServiceRelTable
-	err = x.SQL("select distinct t1.endpoint from endpoint_service_rel t1 left join endpoint_new t2 on t1.endpoint=t2.guid where t1.service_group in ('"+strings.Join(guidList, "','")+"') and t2.monitor_type=?", monitorType).Find(&endpointServiceRel)
+	groupFilter, params := createListParams(guidList, "")
+	query := "select distinct t1.endpoint from endpoint_service_rel t1 join endpoint_new t2 on t1.endpoint=t2.guid where t1.service_group in (" +
+		groupFilter + ") and t2.monitor_type=?"
+	if agentOnly {
+		query += " and t2.agent_address<>''"
+	}
+	err = x.SQL(query, append(params, monitorType)...).Find(&endpointServiceRel)
 	for _, v := range endpointServiceRel {
 		result = append(result, &models.ServiceGroupEndpointListObj{Guid: v.Endpoint, DisplayName: v.Endpoint})
 	}

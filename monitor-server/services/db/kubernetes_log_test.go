@@ -48,7 +48,7 @@ func TestKubernetesLogPodDiscovery(t *testing.T) {
 		json.NewEncoder(w).Encode(map[string]interface{}{"items": []kubernetesPod{pod}})
 	}))
 	defer server.Close()
-	pods, err := listKubernetesLogPods(context.Background(), server.Client(), server.URL, "test-token", "apps")
+	pods, err := listKubernetesPods(context.Background(), server.Client(), server.URL, "test-token", "apps", kubernetesLogLabel+"=enabled")
 	if err != nil || len(pods) != 1 {
 		t.Fatalf("list pods: %v, %d pods", err, len(pods))
 	}
@@ -318,8 +318,92 @@ func TestKubernetesLogLifecycleMySQL(t *testing.T) {
 	syncPods()
 	assertPods("")
 	mu.Lock()
-	defer mu.Unlock()
 	if sent[len(sent)-1] != "[]" {
 		t.Fatalf("disabling should clear the sidecar: %s", sent[len(sent)-1])
+	}
+	mu.Unlock()
+
+	// WeCube workloads must exist in the inventory before log monitoring is configured.
+	app := kubeLogTestPod(t, "inventory-uid", "10.1.2.7")
+	app.Metadata.Labels["wecube-pod-auto-tag"] = "inventory"
+	app.Metadata.Labels["correlation_id"] = "inventory"
+	delete(app.Metadata.Labels, kubernetesLogLabel)
+	delete(app.Metadata.Annotations, kubernetesLogWorkload)
+	sidecar := app.Spec.Containers
+	app.Spec.Containers = nil
+	business := map[string]kubernetesPodBusiness{
+		"inventory": {WorkloadName: "inventory", Namespace: "apps", Groups: []string{group}},
+	}
+	system := kubeLogTestPod(t, "system-uid", "10.1.2.8")
+	system.Metadata.Labels = nil
+	system.Metadata.Annotations = nil
+	discovered = kubernetesLogPodPrefix + kubernetesLogID(fmt.Sprint(clusterRow.Id), "inventory-uid") + kubernetesLogPodSuffix
+	mu.Lock()
+	pods = []kubernetesPod{app, system}
+	mu.Unlock()
+	if err := reconcileKubernetesPods(); err != nil {
+		t.Fatal(err)
+	}
+	var rawEndpoint models.EndpointNewTable
+	if found, err := x.Where("guid=?", discovered).Get(&rawEndpoint); err != nil || !found {
+		t.Fatalf("cluster-wide discovery with no matching policy: %+v, %v", rawEndpoint, err)
+	}
+	if err := reconcileKubernetesPodList(clusterRow, "apps", pods, business); err != nil {
+		t.Fatal(err)
+	}
+	assertAssociation(group, true)
+	var inventory []kubernetesLogPod
+	if err := x.SQL("select * from kubernetes_log_pod where cluster_id=?", scope.ClusterID).Find(&inventory); err != nil ||
+		len(inventory) != 1 || inventory[0].EndpointGuid != discovered || inventory[0].Ready || inventory[0].AppliedHash != "" {
+		t.Fatalf("inventory with no sidecar: %+v, %v", inventory, err)
+	}
+	if err := Transaction(getUpdateServiceEndpointAction(group, time.Now().Format(models.DatetimeFormat), "test", nil)); err != nil {
+		t.Fatal(err)
+	}
+	assertAssociation(group, true)
+
+	app.Metadata.Labels[kubernetesLogLabel] = "enabled"
+	app.Metadata.Annotations[kubernetesLogWorkload] = "inventory"
+	app.Spec.Containers = sidecar
+	if err := CreateLogMetricMonitor(&models.LogMetricMonitorCreateDto{
+		ServiceGroup: group, MonitorType: "pod", LogPath: []string{"/logs/manual.log"},
+		EndpointRel: []*models.LogMetricEndpointRelTable{{SourceEndpoint: discovered, TargetEndpoint: discovered}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := reconcileKubernetesPodList(clusterRow, "apps", []kubernetesPod{app, system}, business); err != nil {
+		t.Fatal(err)
+	}
+	assertPods("inventory-uid")
+	mu.Lock()
+	payload := sent[len(sent)-1]
+	mu.Unlock()
+	if !strings.Contains(payload, "/logs/manual.log") {
+		t.Fatalf("UI-created log path did not reach the exporter: %s", payload)
+	}
+
+	// Deleting the log rule removes the exporter configuration while retaining
+	// the Pod and its automatically managed business association.
+	exec("delete from log_metric_endpoint_rel where source_endpoint=?", discovered)
+	if err := reconcileKubernetesPodList(clusterRow, "apps", []kubernetesPod{app, system}, business); err != nil {
+		t.Fatal(err)
+	}
+	assertAssociation(group, true)
+	mu.Lock()
+	payload = sent[len(sent)-1]
+	mu.Unlock()
+	if payload != "[]" {
+		t.Fatalf("expected empty exporter rules, got %s", payload)
+	}
+
+	previous := discovered
+	app.Metadata.UID = "inventory-replacement"
+	discovered = kubernetesLogPodPrefix + kubernetesLogID(fmt.Sprint(clusterRow.Id), app.Metadata.UID) + kubernetesLogPodSuffix
+	if err := reconcileKubernetesPodList(clusterRow, "apps", []kubernetesPod{app}, business); err != nil {
+		t.Fatal(err)
+	}
+	assertAssociation(group, true)
+	if found, err := x.Where("guid=?", previous).Get(&models.EndpointNewTable{}); err != nil || found {
+		t.Fatalf("obsolete inventory endpoint still exists: %v, %v", found, err)
 	}
 }

@@ -112,7 +112,7 @@ var kubernetesLogExporterClient = &http.Client{
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 }
 
-func listKubernetesLogPods(ctx context.Context, client *http.Client, apiServer, token, namespace string) ([]kubernetesPod, error) {
+func listKubernetesPods(ctx context.Context, client *http.Client, apiServer, token, namespace, selector string) ([]kubernetesPod, error) {
 	if !strings.Contains(apiServer, "://") {
 		apiServer = "https://" + apiServer
 	}
@@ -120,8 +120,14 @@ func listKubernetesLogPods(ctx context.Context, client *http.Client, apiServer, 
 	if err != nil || endpoint.Host == "" || endpoint.Scheme != "https" || endpoint.User != nil {
 		return nil, fmt.Errorf("invalid registered Kubernetes API address")
 	}
-	endpoint.Path = "/api/v1/namespaces/" + namespace + "/pods"
-	params := url.Values{"labelSelector": {kubernetesLogLabel + "=enabled"}, "limit": {"250"}}
+	endpoint.Path = "/api/v1/pods"
+	if namespace != "" {
+		endpoint.Path = "/api/v1/namespaces/" + namespace + "/pods"
+	}
+	params := url.Values{"limit": {"250"}}
+	if selector != "" {
+		params.Set("labelSelector", selector)
+	}
 	var result []kubernetesPod
 	seenPages := map[string]bool{}
 	for {
@@ -204,22 +210,99 @@ func StartKubernetesLogSync() {
 }
 
 func reconcileKubernetesLogs() error {
-	var scopes []kubernetesLogScope
-	err := x.SQL(`select cluster_id,namespace from kubernetes_log_policy where enabled=1
-		union select cluster_id,namespace from kubernetes_log_pod`).Find(&scopes)
-	if err != nil {
+	podErr := reconcileKubernetesPods()
+	targetErr := writeKubernetesLogTargets()
+	if podErr != nil {
+		return podErr
+	}
+	return targetErr
+}
+
+func reconcileKubernetesPods() error {
+	var clusters []models.KubernetesClusterTable
+	if err := x.Table("kubernetes_cluster").Find(&clusters); err != nil {
 		return err
 	}
-	var failures []error
+	var scopes []kubernetesLogScope
+	if err := x.SQL(`select cluster_id,namespace from kubernetes_log_policy where enabled=1
+		union select cluster_id,namespace from kubernetes_log_pod`).Find(&scopes); err != nil {
+		return err
+	}
+	scopesByCluster := make(map[int][]kubernetesLogScope, len(clusters))
 	for _, scope := range scopes {
-		if err = syncKubernetesLogScope(scope); err != nil {
-			failures = append(failures, fmt.Errorf("cluster %d namespace %s: %w", scope.ClusterID, scope.Namespace, err))
+		scopesByCluster[scope.ClusterID] = append(scopesByCluster[scope.ClusterID], scope)
+	}
+	var failures []error
+	for _, cluster := range clusters {
+		clusterScopes := scopesByCluster[cluster.Id]
+		delete(scopesByCluster, cluster.Id)
+		pods, err := fetchKubernetesPods(cluster, "")
+		if err != nil {
+			failures = append(failures, fmt.Errorf("cluster %s Pod discovery: %w", cluster.ClusterName, err))
+			// Some existing policies use a namespace-scoped token.
+			for _, scope := range clusterScopes {
+				if err = syncKubernetesLogScope(scope); err != nil {
+					failures = append(failures, fmt.Errorf("cluster %s namespace %s: %w", cluster.ClusterName, scope.Namespace, err))
+				}
+			}
+			continue
+		}
+		business, err := kubernetesPodBusinessGroups(pods)
+		if err != nil {
+			failures = append(failures, fmt.Errorf("cluster %s business association: %w", cluster.ClusterName, err))
+		}
+		byNamespace := make(map[string][]kubernetesPod)
+		for _, scope := range clusterScopes {
+			byNamespace[scope.Namespace] = nil
+		}
+		for _, pod := range pods {
+			if wecubePodWorkload(pod) != "" || pod.Metadata.Labels[kubernetesLogLabel] == "enabled" {
+				byNamespace[pod.Metadata.Namespace] = append(byNamespace[pod.Metadata.Namespace], pod)
+			}
+		}
+		for namespace, namespacePods := range byNamespace {
+			if err = reconcileKubernetesPodList(cluster, namespace, namespacePods, business); err != nil {
+				failures = append(failures, fmt.Errorf("cluster %s namespace %s: %w", cluster.ClusterName, namespace, err))
+			}
 		}
 	}
-	if err = writeKubernetesLogTargets(); err != nil {
-		failures = append(failures, err)
+	for _, clusterScopes := range scopesByCluster {
+		for _, scope := range clusterScopes {
+			if err := removeKubernetesLogScope(scope); err != nil {
+				failures = append(failures, err)
+			}
+		}
 	}
 	return kubernetesLogErrors(failures)
+}
+
+func fetchKubernetesPods(cluster models.KubernetesClusterTable, namespace string) ([]kubernetesPod, error) {
+	token, err := decryptKubernetesToken(&cluster)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	pods, err := listKubernetesPods(ctx, kubernetesPodAPIClient, cluster.ApiServer, token, namespace, "wecube-pod-auto-tag")
+	if err != nil {
+		return nil, err
+	}
+	// Also discover Pods from older log policies that have only the sidecar label.
+	sidecars, err := listKubernetesPods(ctx, kubernetesPodAPIClient, cluster.ApiServer, token, namespace, kubernetesLogLabel+"=enabled")
+	if err != nil {
+		return nil, err
+	}
+	seen := make(map[string]bool, len(pods))
+	for _, pod := range pods {
+		seen[pod.Metadata.UID] = true
+	}
+	for _, pod := range sidecars {
+		if !seen[pod.Metadata.UID] {
+			pods = append(pods, pod)
+			seen[pod.Metadata.UID] = true
+		}
+	}
+	return pods, nil
 }
 
 func syncKubernetesLogScope(scope kubernetesLogScope) error {
@@ -231,19 +314,22 @@ func syncKubernetesLogScope(scope kubernetesLogScope) error {
 	if !found {
 		return removeKubernetesLogScope(scope)
 	}
-	token, err := decryptKubernetesToken(&cluster)
+	pods, err := fetchKubernetesPods(cluster, scope.Namespace)
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	pods, err := listKubernetesLogPods(ctx, kubernetesPodAPIClient, cluster.ApiServer, token, scope.Namespace)
-	if err != nil {
+	business, businessErr := kubernetesPodBusinessGroups(pods)
+	if err = reconcileKubernetesPodList(cluster, scope.Namespace, pods, business); err != nil {
 		return err
 	}
+	return businessErr
+}
+
+func reconcileKubernetesPodList(cluster models.KubernetesClusterTable, namespace string, pods []kubernetesPod,
+	business map[string]kubernetesPodBusiness) error {
 	// Only a complete list can remove endpoints.
 	var existing []kubernetesLogPod
-	if err = x.SQL("select * from kubernetes_log_pod where cluster_id=? and namespace=?", scope.ClusterID, scope.Namespace).Find(&existing); err != nil {
+	if err := x.SQL("select * from kubernetes_log_pod where cluster_id=? and namespace=?", cluster.Id, namespace).Find(&existing); err != nil {
 		return err
 	}
 	old := make(map[string]kubernetesLogPod, len(existing))
@@ -252,40 +338,38 @@ func syncKubernetesLogScope(scope kubernetesLogScope) error {
 	}
 	var failures []error
 	for _, pod := range pods {
+		if pod.Metadata.Namespace != namespace || pod.Metadata.UID == "" || pod.Metadata.Name == "" {
+			continue
+		}
 		row, known := old[pod.Metadata.UID]
+		if pod.Metadata.DeletionTimestamp != nil || pod.Status.Phase == "Succeeded" || pod.Status.Phase == "Failed" {
+			continue
+		}
 		delete(old, pod.Metadata.UID)
-		address, ready := kubernetesLogPodAddress(pod, scope.Namespace)
-		if !ready {
-			if known {
-				if pod.Metadata.DeletionTimestamp != nil || pod.Status.Phase == "Succeeded" || pod.Status.Phase == "Failed" {
-					err = deleteKubernetesLogPod(row.EndpointGuid)
-				} else {
-					_, err = x.Exec("update kubernetes_log_pod set ready=0 where endpoint_guid=?", row.EndpointGuid)
-				}
-				if err != nil {
+		pluginWorkload := wecubePodWorkload(pod)
+		address, ready := kubernetesLogPodAddress(pod, namespace)
+		if (pluginWorkload == "" && !ready) || net.ParseIP(pod.Status.PodIP) == nil {
+			if known && row.Ready {
+				if _, err := x.Exec("update kubernetes_log_pod set ready=0 where endpoint_guid=?", row.EndpointGuid); err != nil {
 					failures = append(failures, err)
 				}
 			}
 			continue
 		}
-		workloadID := pod.Metadata.Annotations[kubernetesLogWorkload]
-		kubernetesLogMu.Lock()
-		var bindings []kubernetesLogBinding
-		err = x.SQL(`select pp.monitor_guid,p.service_group,p.revision from kubernetes_log_policy p
-			join kubernetes_log_policy_path pp on pp.policy_guid=p.guid
-			join service_group sg on sg.guid=p.service_group
-			where p.cluster_id=? and p.namespace=? and p.workload_id=? and p.enabled=1 order by pp.monitor_guid`,
-			scope.ClusterID, scope.Namespace, workloadID).Find(&bindings)
-		if err == nil && (known || len(bindings) > 0) {
-			err = reconcileKubernetesLogPod(cluster, pod, row, address, bindings)
+		link := business[pluginWorkload]
+		var groups []string
+		if link.Namespace == namespace && strings.EqualFold(link.WorkloadName, pod.Metadata.Labels["wecube-pod-auto-tag"]) {
+			groups = link.Groups
 		}
+		kubernetesLogMu.Lock()
+		err := reconcileKubernetesLogPod(cluster, pod, row, pluginWorkload, address, groups, business != nil)
 		kubernetesLogMu.Unlock()
 		if err != nil {
 			failures = append(failures, fmt.Errorf("pod %s: %w", pod.Metadata.Name, err))
 		}
 	}
 	for _, row := range old {
-		if err = deleteKubernetesLogPod(row.EndpointGuid); err != nil {
+		if err := deleteKubernetesLogPod(row.EndpointGuid); err != nil {
 			failures = append(failures, err)
 		}
 	}
@@ -307,25 +391,70 @@ func removeKubernetesLogScope(scope kubernetesLogScope) error {
 }
 
 func reconcileKubernetesLogPod(cluster models.KubernetesClusterTable, pod kubernetesPod, old kubernetesLogPod,
-	address string, bindings []kubernetesLogBinding) error {
+	pluginWorkload, address string, groups []string, updateBusiness bool) error {
 	endpointID := kubernetesLogPodPrefix + kubernetesLogID(fmt.Sprint(cluster.Id), pod.Metadata.UID) + kubernetesLogPodSuffix
-	if len(bindings) == 0 {
-		if _, err := x.Exec("update kubernetes_log_pod set ready=0,applied_hash='' where endpoint_guid=?", endpointID); err != nil {
+	workloadID := pluginWorkload
+	var bindings []kubernetesLogBinding
+	logWorkload := pod.Metadata.Annotations[kubernetesLogWorkload]
+	if pod.Metadata.Labels[kubernetesLogLabel] == "enabled" && logWorkload != "" && len(logWorkload) <= 128 {
+		workloadID = logWorkload
+		if err := x.SQL(`select pp.monitor_guid,p.service_group,p.revision from kubernetes_log_policy p
+			join kubernetes_log_policy_path pp on pp.policy_guid=p.guid
+			join service_group sg on sg.guid=p.service_group
+			where p.cluster_id=? and p.namespace=? and p.workload_id=? and p.enabled=1 order by pp.monitor_guid`,
+			cluster.Id, pod.Metadata.Namespace, logWorkload).Find(&bindings); err != nil {
 			return err
+		}
+	}
+	if len(bindings) == 0 && pluginWorkload == "" {
+		if old.EndpointGuid == "" {
+			return nil
 		}
 		if err := sendLogMetricConfig(kubernetesLogExporterClient, address, []byte("[]")); err != nil {
 			return err
 		}
 		return deleteKubernetesLogPod(endpointID)
 	}
+	if len(bindings) == 0 && old.EndpointGuid == "" {
+		var legacy models.EndpointNewTable
+		found, err := x.SQL(`select e.guid from endpoint_new e join kubernetes_endpoint_rel r on r.endpoint_guid=e.guid
+			where r.kubernete_id=? and r.namespace=? and e.monitor_type='pod' and e.name=? limit 1`,
+			cluster.Id, pod.Metadata.Namespace, pod.Metadata.Name).Get(&legacy)
+		if err != nil || found {
+			return err
+		}
+	}
 	current, err := currentKubernetesLogBindings(endpointID)
 	if err != nil {
 		return err
 	}
-	if !sameKubernetesLogBindings(current, bindings) || old.Address != address || !old.Ready {
-		if err = saveKubernetesLogPod(cluster, pod, endpointID, address, bindings); err != nil {
+	ready := address != ""
+	changed := !sameKubernetesLogBindings(current, bindings) || old.Address != address ||
+		old.Ready != ready || old.WorkloadID != workloadID || old.EndpointGuid == ""
+	if changed {
+		if err = saveKubernetesLogPod(cluster, pod, endpointID, workloadID, address, bindings); err != nil {
 			return err
 		}
+	}
+	if updateBusiness {
+		if err = syncKubernetesPodBusiness(endpointID, groups); err != nil {
+			return err
+		}
+	}
+	if !ready {
+		return nil
+	}
+	var manual []kubernetesLogBinding
+	if err = x.SQL(`select distinct m.guid as monitor_guid,m.service_group from log_metric_endpoint_rel r
+		join log_metric_monitor m on m.guid=r.log_metric_monitor
+		where r.source_endpoint=? and r.target_endpoint=? and m.monitor_type='pod'
+		and not exists (select 1 from kubernetes_log_policy_path pp where pp.monitor_guid=m.guid)
+		order by m.guid`, endpointID, endpointID).Find(&manual); err != nil {
+		return err
+	}
+	bindings = append(bindings, manual...)
+	if len(bindings) == 0 && old.AppliedHash == "" && len(current) == 0 {
+		return nil
 	}
 	jobs, err := kubernetesLogJobs(bindings, endpointID)
 	if err != nil {
@@ -338,16 +467,16 @@ func reconcileKubernetesLogPod(cluster models.KubernetesClusterTable, pod kubern
 	}
 	version, _ := json.Marshal(bindings)
 	hash := kubernetesLogID(address, string(payload), string(version))
-	if old.AppliedHash == hash && old.Ready && old.Address == address && sameKubernetesLogBindings(current, bindings) {
+	if old.AppliedHash == hash && !changed {
 		return nil
 	}
-	if _, err = x.Exec("update kubernetes_log_pod set applied_hash='' where endpoint_guid=?", endpointID); err != nil {
+	if _, err = x.Exec("update kubernetes_log_pod set ready=0 where endpoint_guid=?", endpointID); err != nil {
 		return err
 	}
 	if err = sendLogMetricConfig(kubernetesLogExporterClient, address, payload); err != nil {
 		return err
 	}
-	_, err = x.Exec("update kubernetes_log_pod set applied_hash=?,configured_at=now(6) where endpoint_guid=?", hash, endpointID)
+	_, err = x.Exec("update kubernetes_log_pod set ready=1,applied_hash=?,configured_at=now(6) where endpoint_guid=?", hash, endpointID)
 	return err
 }
 
@@ -375,13 +504,10 @@ func sameKubernetesLogBindings(a, b []kubernetesLogBinding) bool {
 	return true
 }
 
-func saveKubernetesLogPod(cluster models.KubernetesClusterTable, pod kubernetesPod, endpointID, address string, bindings []kubernetesLogBinding) error {
-	ip, _, err := net.SplitHostPort(address)
-	if err != nil {
-		return err
-	}
+func saveKubernetesLogPod(cluster models.KubernetesClusterTable, pod kubernetesPod, endpointID, workloadID,
+	address string, bindings []kubernetesLogBinding) error {
+	endpointIP := pod.Status.PodIP
 	// The endpoint_new IP column historically has room for 32 characters.
-	endpointIP := ip
 	if len(endpointIP) > 32 {
 		endpointIP = ""
 	}
@@ -390,22 +516,24 @@ func saveKubernetesLogPod(cluster models.KubernetesClusterTable, pod kubernetesP
 		name = name[:96]
 	}
 	extend, _ := json.Marshal(models.EndpointExtendParamObj{NodeIp: pod.Status.HostIP})
-	// panel_recursive.endpoint records manual associations for this Pod.
+	// Keep associations set manually or derived from WeCMDB across policy changes.
 	actions := []*Action{
 		{Sql: `insert into kubernetes_log_pod(endpoint_guid,cluster_id,namespace,pod_uid,workload_id,address,ready,applied_hash)
-			values (?,?,?,?,?,?,1,'') on duplicate key update address=values(address),workload_id=values(workload_id),ready=1,applied_hash=''`,
-			Param: []interface{}{endpointID, cluster.Id, pod.Metadata.Namespace, pod.Metadata.UID, pod.Metadata.Annotations[kubernetesLogWorkload], address}},
+			values (?,?,?,?,?,?,?,'') on duplicate key update address=values(address),workload_id=values(workload_id),ready=values(ready)`,
+			Param: []interface{}{endpointID, cluster.Id, pod.Metadata.Namespace, pod.Metadata.UID, workloadID, address, address != ""}},
 		{Sql: `insert into endpoint(guid,name,ip,export_type,step,os_type,endpoint_version,address,address_agent)
 			values (?,?,?,'pod',10,?,?,?,?) on duplicate key update ip=values(ip),os_type=values(os_type),address=values(address),address_agent=values(address_agent)`,
-			Param: []interface{}{endpointID, pod.Metadata.Name, ip, cluster.ClusterName, pod.Metadata.Namespace, address, address}},
+			Param: []interface{}{endpointID, pod.Metadata.Name, endpointIP, cluster.ClusterName, pod.Metadata.Namespace, address, address}},
 		{Sql: `insert into endpoint_new(guid,name,ip,monitor_type,agent_address,endpoint_address,step,cluster,extend_param,create_user,update_user,update_time)
 			values (?,?,?,'pod',?,?,10,'default',?,'system','system',?) on duplicate key update
 			ip=values(ip),agent_address=values(agent_address),endpoint_address=values(endpoint_address),extend_param=values(extend_param),update_time=values(update_time)`,
 			Param: []interface{}{endpointID, name, endpointIP, address, address, string(extend), time.Now().Format(models.DatetimeFormat)}},
-		{Sql: `delete from endpoint_service_rel where endpoint=? and not exists (select 1 from panel_recursive panel
+		{Sql: `delete from endpoint_service_rel where endpoint=? and left(guid,?)<>? and not exists (select 1 from panel_recursive panel
 			where panel.guid=endpoint_service_rel.service_group and
-			locate(concat('^',endpoint_service_rel.endpoint,'^'),concat('^',panel.endpoint,'^'))>0)`, Param: []interface{}{endpointID}},
-		{Sql: "delete from log_metric_endpoint_rel where source_endpoint=?", Param: []interface{}{endpointID}},
+			locate(concat('^',endpoint_service_rel.endpoint,'^'),concat('^',panel.endpoint,'^'))>0)`,
+			Param: []interface{}{endpointID, len(kubernetesBusinessRelationPrefix), kubernetesBusinessRelationPrefix}},
+		{Sql: `delete from log_metric_endpoint_rel where source_endpoint=? and
+			exists (select 1 from kubernetes_log_policy_path pp where pp.monitor_guid=log_metric_endpoint_rel.log_metric_monitor)`, Param: []interface{}{endpointID}},
 	}
 	seenGroups := map[string]bool{}
 	for _, binding := range bindings {
@@ -483,9 +611,11 @@ func writeKubernetesLogTargets() error {
 	var pods []kubernetesLogPod
 	if err := x.SQL(`select distinct kp.endpoint_guid,kp.address from kubernetes_log_pod kp
 		join log_metric_endpoint_rel r on r.source_endpoint=kp.endpoint_guid
-		join kubernetes_log_policy_path pp on pp.monitor_guid=r.log_metric_monitor
-		join kubernetes_log_policy p on p.guid=pp.policy_guid
-		where kp.ready=1 and kp.applied_hash<>'' and p.enabled=1 order by kp.endpoint_guid`).Find(&pods); err != nil {
+		join log_metric_monitor lm on lm.guid=r.log_metric_monitor
+		left join kubernetes_log_policy_path pp on pp.monitor_guid=r.log_metric_monitor
+		left join kubernetes_log_policy p on p.guid=pp.policy_guid
+		where kp.ready=1 and kp.applied_hash<>'' and r.target_endpoint=kp.endpoint_guid
+			and lm.monitor_type='pod' and (pp.monitor_guid is null or p.enabled=1) order by kp.endpoint_guid`).Find(&pods); err != nil {
 		return err
 	}
 	targets := make([]models.FileSdObj, 0, len(pods))
