@@ -306,21 +306,7 @@ func GetDbPromMetric(endpoint, metric, legend string) (error, string) {
 
 // 查询所有类型
 func SearchHost(endpoint string) (error, []*m.OptionModel) {
-	options := []*m.OptionModel{}
-	var hosts []*m.EndpointTable
-	endpoint = `%` + endpoint + `%`
-	err := x.SQL("SELECT * FROM endpoint WHERE guid LIKE ? order by export_type,ip LIMIT 100", endpoint).Find(&hosts)
-	if err != nil {
-		log.Error(nil, log.LOGGER_APP, "Search host fail", zap.Error(err))
-		return err, options
-	}
-	for _, host := range hosts {
-		if host.ExportType == "node" {
-			host.ExportType = "host"
-		}
-		options = append(options, &m.OptionModel{OptionText: host.Guid, OptionValue: host.Guid, OptionType: host.ExportType, Id: host.Id})
-	}
-	return err, options
+	return SearchHostByType(endpoint, "")
 }
 
 // 按类型过滤
@@ -328,7 +314,13 @@ func SearchHostByType(endpoint, optionTypeName string) (error, []*m.OptionModel)
 	var options []*m.OptionModel
 	var hosts []*m.EndpointTable
 	endpoint = `%` + endpoint + `%`
-	err := x.SQL("SELECT * FROM endpoint WHERE guid LIKE ? AND export_type=? order by export_type,ip LIMIT 100", endpoint, optionTypeName).Find(&hosts)
+	query := "SELECT id,guid,name,ip,export_type FROM endpoint WHERE (guid LIKE ? OR (export_type='pod' AND (name LIKE ? OR ip LIKE ?)))"
+	params := []interface{}{endpoint, endpoint, endpoint}
+	if optionTypeName != "" {
+		query += " AND export_type=?"
+		params = append(params, optionTypeName)
+	}
+	err := x.SQL(query+" ORDER BY export_type,ip LIMIT 100", params...).Find(&hosts)
 	if err != nil {
 		log.Error(nil, log.LOGGER_APP, "Search host fail", zap.Error(err))
 		return err, options
@@ -337,7 +329,11 @@ func SearchHostByType(endpoint, optionTypeName string) (error, []*m.OptionModel)
 		if host.ExportType == "node" {
 			host.ExportType = "host"
 		}
-		options = append(options, &m.OptionModel{OptionText: host.Guid, OptionValue: host.Guid, OptionType: host.ExportType, Id: host.Id})
+		option := &m.OptionModel{OptionText: host.Guid, OptionValue: host.Guid, OptionType: host.ExportType, Id: host.Id}
+		if host.ExportType == "pod" {
+			option.OptionName = fmt.Sprintf("%s (%s)", host.Name, host.Ip)
+		}
+		options = append(options, option)
 	}
 	return err, options
 }

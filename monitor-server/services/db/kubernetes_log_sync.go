@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -28,7 +29,19 @@ const (
 	kubernetesLogWorkload   = "wecube.io/log-monitor-workload-id"
 	kubernetesLogJob        = "k8s-log-sidecar"
 	kubernetesLogTargetFile = "kubernetes_log.json"
+	kubernetesLogPodPrefix  = "k8slog_"
+	kubernetesLogPodSuffix  = "_pod"
 )
+
+// IsKubernetesLogEndpointGUID also recognizes IDs from Pods that have already been removed.
+func IsKubernetesLogEndpointGUID(guid string) bool {
+	if !strings.HasPrefix(guid, kubernetesLogPodPrefix) || !strings.HasSuffix(guid, kubernetesLogPodSuffix) ||
+		len(guid) != len(kubernetesLogPodPrefix)+32+len(kubernetesLogPodSuffix) {
+		return false
+	}
+	_, err := hex.DecodeString(guid[len(kubernetesLogPodPrefix) : len(guid)-len(kubernetesLogPodSuffix)])
+	return err == nil
+}
 
 type kubernetesLogScope struct {
 	ClusterID int `xorm:"cluster_id"`
@@ -295,7 +308,7 @@ func removeKubernetesLogScope(scope kubernetesLogScope) error {
 
 func reconcileKubernetesLogPod(cluster models.KubernetesClusterTable, pod kubernetesPod, old kubernetesLogPod,
 	address string, bindings []kubernetesLogBinding) error {
-	endpointID := "k8slog_" + kubernetesLogID(fmt.Sprint(cluster.Id), pod.Metadata.UID) + "_pod"
+	endpointID := kubernetesLogPodPrefix + kubernetesLogID(fmt.Sprint(cluster.Id), pod.Metadata.UID) + kubernetesLogPodSuffix
 	if len(bindings) == 0 {
 		if _, err := x.Exec("update kubernetes_log_pod set ready=0,applied_hash='' where endpoint_guid=?", endpointID); err != nil {
 			return err
@@ -342,7 +355,10 @@ func currentKubernetesLogBindings(endpointID string) ([]kubernetesLogBinding, er
 	var bindings []kubernetesLogBinding
 	err := x.SQL(`select pp.monitor_guid,p.service_group,p.revision from log_metric_endpoint_rel r
 		join kubernetes_log_policy_path pp on pp.monitor_guid=r.log_metric_monitor
-		join kubernetes_log_policy p on p.guid=pp.policy_guid where r.source_endpoint=? order by pp.monitor_guid`,
+		join kubernetes_log_policy p on p.guid=pp.policy_guid
+		where r.source_endpoint=? and exists (select 1 from endpoint_service_rel es
+			where es.endpoint=r.source_endpoint and es.service_group=p.service_group)
+		order by pp.monitor_guid`,
 		endpointID).Find(&bindings)
 	return bindings, err
 }
@@ -374,6 +390,7 @@ func saveKubernetesLogPod(cluster models.KubernetesClusterTable, pod kubernetesP
 		name = name[:96]
 	}
 	extend, _ := json.Marshal(models.EndpointExtendParamObj{NodeIp: pod.Status.HostIP})
+	// panel_recursive.endpoint records manual associations for this Pod.
 	actions := []*Action{
 		{Sql: `insert into kubernetes_log_pod(endpoint_guid,cluster_id,namespace,pod_uid,workload_id,address,ready,applied_hash)
 			values (?,?,?,?,?,?,1,'') on duplicate key update address=values(address),workload_id=values(workload_id),ready=1,applied_hash=''`,
@@ -385,7 +402,9 @@ func saveKubernetesLogPod(cluster models.KubernetesClusterTable, pod kubernetesP
 			values (?,?,?,'pod',?,?,10,'default',?,'system','system',?) on duplicate key update
 			ip=values(ip),agent_address=values(agent_address),endpoint_address=values(endpoint_address),extend_param=values(extend_param),update_time=values(update_time)`,
 			Param: []interface{}{endpointID, name, endpointIP, address, address, string(extend), time.Now().Format(models.DatetimeFormat)}},
-		{Sql: "delete from endpoint_service_rel where endpoint=?", Param: []interface{}{endpointID}},
+		{Sql: `delete from endpoint_service_rel where endpoint=? and not exists (select 1 from panel_recursive panel
+			where panel.guid=endpoint_service_rel.service_group and
+			locate(concat('^',endpoint_service_rel.endpoint,'^'),concat('^',panel.endpoint,'^'))>0)`, Param: []interface{}{endpointID}},
 		{Sql: "delete from log_metric_endpoint_rel where source_endpoint=?", Param: []interface{}{endpointID}},
 	}
 	seenGroups := map[string]bool{}
@@ -393,8 +412,9 @@ func saveKubernetesLogPod(cluster models.KubernetesClusterTable, pod kubernetesP
 		actions = append(actions, &Action{Sql: "insert into log_metric_endpoint_rel(guid,log_metric_monitor,source_endpoint,target_endpoint) values (?,?,?,?)",
 			Param: []interface{}{kubernetesLogID(endpointID, binding.MonitorGuid), binding.MonitorGuid, endpointID, endpointID}})
 		if !seenGroups[binding.ServiceGroup] {
-			actions = append(actions, &Action{Sql: "insert into endpoint_service_rel(guid,endpoint,service_group) values (?,?,?)",
-				Param: []interface{}{kubernetesLogID(endpointID, binding.ServiceGroup), endpointID, binding.ServiceGroup}})
+			actions = append(actions, &Action{Sql: `insert into endpoint_service_rel(guid,endpoint,service_group)
+				select ?,?,? where not exists (select 1 from endpoint_service_rel where endpoint=? and service_group=?)`,
+				Param: []interface{}{kubernetesLogID(endpointID, binding.ServiceGroup), endpointID, binding.ServiceGroup, endpointID, binding.ServiceGroup}})
 			seenGroups[binding.ServiceGroup] = true
 		}
 	}

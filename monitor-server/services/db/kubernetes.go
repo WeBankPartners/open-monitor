@@ -795,25 +795,36 @@ func GetKubernetesByName(clusterName string) (cluster *m.KubernetesClusterTable,
 	return
 }
 
-func GetKubernetesClusterByEndpointGuid(guid string) (clusterName string, err error) {
-	var kubernetesEndpointRelList []*m.KubernetesEndpointRelTable
-	var kubernetesId int
-	if err = x.SQL("select kubernete_id from kubernetes_endpoint_rel where endpoint_guid=?", guid).Find(&kubernetesEndpointRelList); err != nil {
-		return
-	}
-	if len(kubernetesEndpointRelList) == 0 {
-		return "", errors.New("kubernetes cluster not exist")
-	}
-	kubernetesId = kubernetesEndpointRelList[0].KuberneteId
-	var has bool
-	has, err = x.SQL("select cluster_name from kubernetes_cluster where id=?", kubernetesId).Get(&clusterName)
+type KubernetesEndpointInfo struct {
+	ClusterName string
+	Namespace   string
+	Managed     bool
+}
+
+func GetKubernetesEndpointInfo(guid string) (info KubernetesEndpointInfo, err error) {
+	found, err := x.SQL(`select coalesce(c.cluster_name,'') as cluster_name,p.namespace
+		from kubernetes_log_pod p left join kubernetes_cluster c on c.id=p.cluster_id
+		where p.endpoint_guid=?`, guid).Get(&info)
 	if err != nil {
-		return
+		return info, err
 	}
-	if !has {
-		return "", errors.New("kubernetes cluster not found by id")
+	if found {
+		info.Managed = true
+	} else {
+		found, err = x.SQL(`select coalesce(c.cluster_name,'') as cluster_name,r.namespace
+			from kubernetes_endpoint_rel r left join kubernetes_cluster c on c.id=r.kubernete_id
+			where r.endpoint_guid=?`, guid).Get(&info)
+		if err != nil {
+			return info, err
+		}
 	}
-	return
+	if !found {
+		return info, errors.New("kubernetes cluster not exist")
+	}
+	if info.ClusterName == "" {
+		return info, errors.New("kubernetes cluster not found by id")
+	}
+	return info, nil
 }
 
 func DeleteKubernetesPod(podGuid, endpointGuid string) (err error, id int64) {

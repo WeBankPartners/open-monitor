@@ -216,6 +216,10 @@
           <label class="required-tip">*</label>
           <label v-show="veeErrors.has('kubernetes_cluster')" class="is-danger">{{ veeErrors.first('kubernetes_cluster')}}</label>
         </div>
+        <div class="marginbottom params-each" v-if="endpointRejectModel.addRow.type === 'pod' && endpointRejectModel.addRow.namespace">
+          <label class="col-md-2 label-name">{{ $t('m_kubernetes_namespace') }}</label>
+          <input :value="endpointRejectModel.addRow.namespace" disabled type="text" class="col-md-9 form-control c-dark" />
+        </div>
         <div class="marginbottom params-each" v-if="endpointRejectModel.addRow.type === 'pod'">
           <label class="col-md-2 label-name">Node IP:</label>
           <input v-validate="'required'" placeholder="node ip" :disabled="isReviewMode" v-model="endpointRejectModel.addRow.node_ip" name="node_ip" :class="{'red-border': veeErrors.has('node_ip')}" type="text" class="col-md-9 form-control model-input c-dark" />
@@ -854,6 +858,10 @@ export default {
       const api = `/monitor/api/v2/monitor/endpoint/get/${rowData.guid}`
       this.request('GET', api, '', res => {
         this.endpointRejectModel.addRow = res
+        if (res.managed) {
+          this.endpointRejectModel.modalFooter = []
+          this.isReviewMode = true
+        }
         const obj = this.endpointRejectModel.endpointType.find(i => i.value === this.endpointRejectModel.addRow.type) || {}
         this.systemType = obj.systemType
         // 如果类型是pod，加载集群列表

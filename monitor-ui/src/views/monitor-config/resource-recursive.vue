@@ -71,9 +71,10 @@
               :placeholder="$t('m_requestMoreData')"
               :remote-method="getAllObject"
             >
-              <Option v-for="(item, index) in allObject" :value="item.option_value" :label="item.option_text" :key="item.option_value">
+              <Option v-for="(item, index) in allObject" :value="item.option_value" :label="item.option_name || item.option_text" :key="item.option_value">
                 <TagShow :list="allObject" name="type" :tagName="item.type" :index="index"></TagShow>
-                {{ item.option_text }}</Option>
+                {{ item.option_name || item.option_text }}
+              </Option>
             </Select>
             <Button @click="addObjectItem">{{$t('m_button_add')}}</Button>
           </FormItem>
@@ -83,12 +84,13 @@
                 <Tag
                   :key="objIndex"
                   type="border"
-                  closable
+                  :closable="!obj.managed"
                   @on-close="removeObj(objIndex)"
                   color="primary"
                 >
                   <span style="color:red">{{obj.type}}:</span>
                   {{obj.option_text.length > 40 ? obj.option_text.substring(0,40) + '...' : obj.option_text}}
+                  <span v-if="obj.managed"> · {{ $t('m_log_policy_managed') }}</span>
                 </Tag>
                 <div slot="content" style="white-space: normal;max-width:200px;word-break: break-all;">
                   {{obj.option_text}}
@@ -388,7 +390,9 @@ export default {
         const isExist = this.selectedObject.find(s => s.option_value === obj)
         if (!isExist) {
           const find = this.initAllObject.find(a => a.option_value === obj)
-          this.selectedObject.push(find)
+          if (find) {
+            this.selectedObject.push({ ...find, option_text: find.option_name || find.option_text })
+          }
         }
       })
       this.addObject = []
@@ -640,7 +644,7 @@ export default {
         guid: panalData.guid
       }
       this.request('GET', this.apiCenter.getAlarmOrgEndpoint, params, responseData => {
-        this.selectedObject = responseData
+        this.selectedObject = responseData || []
         this.getAllObject()
       })
     },
@@ -675,7 +679,7 @@ export default {
     saveAssociatedObject() {
       const params = {
         guid: this.parentPanal,
-        endpoint: this.selectedObject.map(item => item.option_value)
+        endpoint: this.selectedObject.filter(item => !item.managed).map(item => item.option_value)
       }
       this.request('POST', this.apiCenter.updateAlarmOrgEndpoint, params, () => {
         this.$Message.success(this.$t('m_tips_success'))

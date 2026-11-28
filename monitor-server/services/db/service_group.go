@@ -213,7 +213,13 @@ func getCreateServiceGroupAction(param *models.ServiceGroupTable, operator strin
 }
 
 func getUpdateServiceEndpointAction(serviceGroupGuid, nowTime, operator string, endpoint []string) (actions []*Action) {
-	actions = append(actions, &Action{Sql: "delete from endpoint_service_rel where service_group=?", Param: []interface{}{serviceGroupGuid}})
+	// The submitted list replaces manual bindings. Log policies retain their own bindings.
+	actions = append(actions, &Action{Sql: `delete from endpoint_service_rel where service_group=?
+		and not exists (select 1 from log_metric_endpoint_rel r
+			join kubernetes_log_policy_path pp on pp.monitor_guid=r.log_metric_monitor
+			join kubernetes_log_policy p on p.guid=pp.policy_guid
+			where r.source_endpoint=endpoint_service_rel.endpoint and p.service_group=endpoint_service_rel.service_group)`,
+		Param: []interface{}{serviceGroupGuid}})
 	if len(endpoint) == 0 {
 		return actions
 	}
@@ -221,7 +227,10 @@ func getUpdateServiceEndpointAction(serviceGroupGuid, nowTime, operator string, 
 		if !strings.Contains(v, "_") {
 			continue
 		}
-		actions = append(actions, &Action{Sql: "insert into endpoint_service_rel(guid,endpoint,service_group) value (?,?,?)", Param: []interface{}{guid.CreateGuid(), v, serviceGroupGuid}})
+		actions = append(actions, &Action{Sql: `insert into endpoint_service_rel(guid,endpoint,service_group)
+			select ?,?,? where (not ? or exists (select 1 from kubernetes_log_pod where endpoint_guid=?))
+			and not exists (select 1 from endpoint_service_rel where endpoint=? and service_group=?)`,
+			Param: []interface{}{guid.CreateGuid(), v, serviceGroupGuid, IsKubernetesLogEndpointGUID(v), v, v, serviceGroupGuid}})
 	}
 	guidList, _ := fetchGlobalServiceGroupParentGuidList(serviceGroupGuid)
 	for _, v := range guidList {

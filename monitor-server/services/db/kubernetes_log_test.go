@@ -159,6 +159,7 @@ func TestKubernetesLogLifecycleMySQL(t *testing.T) {
 	}
 	exec("insert into kubernetes_cluster(cluster_name,api_server,token,guid) values (?,?,?,?)", cluster, api.URL, "test-token", cluster)
 	exec("insert into service_group(guid,display_name,service_type) values (?,?,?)", group, group, "subsystem")
+	exec("insert into panel_recursive(guid,display_name,endpoint) values (?,?,?)", group, group, "")
 	exec("insert into log_monitor_template(guid,name,log_type,json_regular,update_time) values (?,?,'json',?,now())", template, template, `(\{.*\})`)
 	exec("insert into log_param_template(guid,log_monitor_template,name,json_key) values (?,?,?,?)", suffix, template, "code", "code")
 	exec("insert into log_metric_template(guid,log_monitor_template,log_param_name,metric,agg_type) values (?,?,?,?,'count')",
@@ -218,6 +219,62 @@ func TestKubernetesLogLifecycleMySQL(t *testing.T) {
 		t.Errorf("unexpected initial payloads: %v", sent)
 	}
 	mu.Unlock()
+
+	discovered := kubernetesLogPodPrefix + kubernetesLogID(fmt.Sprint(clusterRow.Id), "old-uid") + kubernetesLogPodSuffix
+	manualPod := "legacy_" + suffix + "_pod"
+	exec("insert into kubernetes_endpoint_rel(kubernete_id,endpoint_guid,pod_guid,namespace) values (?,?,?,?)",
+		clusterRow.Id, manualPod, "legacy-uid", "legacy-apps")
+	for _, test := range []struct {
+		guid      string
+		namespace string
+		managed   bool
+	}{
+		{discovered, "apps", true},
+		{manualPod, "legacy-apps", false},
+	} {
+		info, err := GetKubernetesEndpointInfo(test.guid)
+		if err != nil || info.ClusterName != cluster || info.Namespace != test.namespace || info.Managed != test.managed {
+			t.Fatalf("Pod details for %s: %+v, %v", test.guid, info, err)
+		}
+	}
+	for _, search := range []string{"orders-0", "10.1.2.5", discovered} {
+		err, options := SearchHostByType(search, "pod")
+		if err != nil || len(options) != 1 || options[0].OptionValue != discovered || options[0].OptionName != "orders-0 (10.1.2.5)" {
+			t.Fatalf("Pod search for %s: %v, %v", search, options, err)
+		}
+	}
+
+	assertAssociation := func(groupID string, managed bool) {
+		t.Helper()
+		options, err := GetOrgEndpoint(groupID)
+		if err != nil || len(options) != 1 || options[0].OptionValue != discovered || options[0].Managed != managed {
+			t.Fatalf("organization endpoints for %s: %v, %v", groupID, options, err)
+		}
+		var links []models.EndpointServiceRelTable
+		if err := x.SQL("select * from endpoint_service_rel where endpoint=? and service_group=?", discovered, groupID).Find(&links); err != nil || len(links) != 1 {
+			t.Fatalf("effective relation for %s: %v, %v", groupID, links, err)
+		}
+	}
+	assertAssociation(group, true)
+	if err := UpdateOrgEndpoint(models.UpdateOrgPanelEndpointParam{Guid: group}, "test"); err != nil {
+		t.Fatal(err)
+	}
+	assertAssociation(group, true)
+
+	manualGroup := "manual-" + suffix
+	exec("insert into service_group(guid,display_name,service_type) values (?,?,?)", manualGroup, manualGroup, "subsystem")
+	exec("insert into panel_recursive(guid,display_name,endpoint) values (?,?,?)", manualGroup, manualGroup, discovered)
+	if err := Transaction(getUpdateServiceEndpointAction(manualGroup, time.Now().Format(models.DatetimeFormat), "test", []string{discovered})); err != nil {
+		t.Fatal(err)
+	}
+	assertAssociation(manualGroup, false)
+
+	// Older organization saves could erase the policy-owned relation while leaving the rules applied.
+	exec("delete from endpoint_service_rel where endpoint=? and service_group=?", discovered, group)
+	syncPods()
+	assertAssociation(group, true)
+	assertAssociation(manualGroup, false)
+
 	input.LogServiceCodeList[0].TargetValue = "TRADE_UPDATED"
 	if upsert() != configID {
 		t.Fatal("code update should reuse the config ID")
@@ -252,6 +309,9 @@ func TestKubernetesLogLifecycleMySQL(t *testing.T) {
 	mu.Unlock()
 	syncPods()
 	assertPods("new-uid")
+	if options, err := GetOrgEndpoint(manualGroup); err != nil || len(options) != 0 {
+		t.Fatalf("replaced Pod still appears in the manual organization: %v, %v", options, err)
+	}
 	if err := DisableKubernetesLogPolicy(configID); err != nil {
 		t.Fatal(err)
 	}

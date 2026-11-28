@@ -391,21 +391,39 @@ func GetOrgEndpoint(guid string) (result []*m.OptionModel, err error) {
 	if len(tableData) == 0 {
 		return result, fmt.Errorf("guid:%s can not find any record", guid)
 	}
-	if tableData[0].Endpoint == "" {
-		return result, nil
-	}
-	endpointString := strings.Replace(tableData[0].Endpoint, "^", "','", -1)
-	var endpointData []*m.EndpointTable
-	x.SQL(fmt.Sprintf("SELECT guid,name,ip,export_type FROM endpoint WHERE guid IN ('%s')", endpointString)).Find(&endpointData)
-	if len(endpointData) == 0 {
-		return result, nil
-	}
-	for _, v := range strings.Split(tableData[0].Endpoint, "^") {
-		for _, vv := range endpointData {
-			if vv.Guid == v {
-				result = append(result, &m.OptionModel{OptionText: fmt.Sprintf("%s:%s", vv.Name, vv.Ip), OptionValue: vv.Guid, OptionType: vv.ExportType})
-				break
+	result = []*m.OptionModel{}
+	seen := map[string]bool{}
+	if tableData[0].Endpoint != "" {
+		manual := strings.Split(tableData[0].Endpoint, "^")
+		placeholders, params := createListParams(manual, "")
+		var endpoints []m.EndpointTable
+		if err = x.SQL("SELECT guid,name,ip,export_type FROM endpoint WHERE guid IN ("+placeholders+")", params...).Find(&endpoints); err != nil {
+			return nil, err
+		}
+		byGUID := make(map[string]m.EndpointTable, len(endpoints))
+		for _, endpoint := range endpoints {
+			byGUID[endpoint.Guid] = endpoint
+		}
+		for _, id := range manual {
+			if endpoint, found := byGUID[id]; found && !seen[id] {
+				result = append(result, &m.OptionModel{OptionText: fmt.Sprintf("%s:%s", endpoint.Name, endpoint.Ip),
+					OptionValue: endpoint.Guid, OptionType: endpoint.ExportType})
+				seen[id] = true
 			}
+		}
+	}
+	var managed []m.EndpointTable
+	err = x.SQL(`SELECT DISTINCT e.guid,e.name,e.ip,e.export_type FROM endpoint_service_rel r
+		JOIN kubernetes_log_pod p ON p.endpoint_guid=r.endpoint
+		JOIN endpoint e ON e.guid=p.endpoint_guid
+		WHERE r.service_group=? ORDER BY e.name,e.guid`, guid).Find(&managed)
+	if err != nil {
+		return nil, err
+	}
+	for _, endpoint := range managed {
+		if !seen[endpoint.Guid] {
+			result = append(result, &m.OptionModel{OptionText: fmt.Sprintf("%s:%s", endpoint.Name, endpoint.Ip),
+				OptionValue: endpoint.Guid, OptionType: endpoint.ExportType, Managed: true})
 		}
 	}
 	return result, nil
@@ -413,10 +431,8 @@ func GetOrgEndpoint(guid string) (result []*m.OptionModel, err error) {
 
 func UpdateOrgEndpoint(param m.UpdateOrgPanelEndpointParam, operator string) error {
 	var actions []*Action
-	var endpointString string
 	nowTime := time.Now().Format(m.DatetimeFormat)
-	endpointString = strings.Join(param.Endpoint, "^")
-	actions = append(actions, &Action{Sql: "UPDATE panel_recursive SET endpoint=? WHERE guid=?", Param: []interface{}{endpointString, param.Guid}})
+	actions = append(actions, &Action{Sql: "UPDATE panel_recursive SET endpoint=? WHERE guid=?", Param: []interface{}{strings.Join(param.Endpoint, "^"), param.Guid}})
 	actions = append(actions, getUpdateServiceEndpointAction(param.Guid, nowTime, operator, param.Endpoint)...)
 	err := Transaction(actions)
 	if err == nil {

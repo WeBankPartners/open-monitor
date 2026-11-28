@@ -32,6 +32,8 @@ type RegisterParamNew struct {
 	ProcessName       string `json:"process_name"`
 	Tags              string `json:"tags"`
 	KubernetesCluster string `json:"kubernetes_cluster"`
+	Namespace         string `json:"namespace,omitempty"`
+	Managed           bool   `json:"managed,omitempty"`
 	NodeIp            string `json:"node_ip"`
 }
 

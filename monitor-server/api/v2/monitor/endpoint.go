@@ -12,6 +12,7 @@ import (
 	"github.com/WeBankPartners/open-monitor/monitor-server/services/prom"
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
+	"net"
 	"strconv"
 	"strings"
 )
@@ -71,12 +72,19 @@ func GetEndpoint(c *gin.Context) {
 		}
 	}
 	if endpointObj.MonitorType == "pod" {
-		var clusterName string
-		if clusterName, err = db.GetKubernetesClusterByEndpointGuid(endpointObj.Guid); err != nil {
+		pod, err := db.GetKubernetesEndpointInfo(endpointObj.Guid)
+		if err != nil {
 			middleware.ReturnHandleError(c, err.Error(), err)
 			return
 		}
-		result.KubernetesCluster = clusterName
+		result.KubernetesCluster = pod.ClusterName
+		result.Namespace = pod.Namespace
+		result.Managed = pod.Managed
+		if pod.Managed {
+			if host, port, err := net.SplitHostPort(endpointObj.EndpointAddress); err == nil {
+				result.Ip, result.Port = host, port
+			}
+		}
 	}
 	middleware.ReturnSuccessData(c, result)
 }
@@ -104,6 +112,10 @@ func UpdateEndpoint(c *gin.Context) {
 	endpointObj, queryErr := db.GetEndpointNew(&models.EndpointNewTable{Guid: guid})
 	if queryErr != nil {
 		err = queryErr
+		return
+	}
+	if endpointObj.MonitorType == "pod" && db.IsKubernetesLogEndpointGUID(endpointObj.Guid) {
+		err = fmt.Errorf("automatically discovered Kubernetes log endpoints are managed by their log policy")
 		return
 	}
 	var newEndpoint models.EndpointNewTable

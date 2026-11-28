@@ -58,6 +58,7 @@ type OptionModel struct {
 	OptionType     string `json:"type"`
 	OptionTypeName string `json:"option_type_name"`
 	AppObject      string `json:"app_object"`
+	Managed        bool   `json:"managed,omitempty"`
 }
 
 type ButtonModel struct {
