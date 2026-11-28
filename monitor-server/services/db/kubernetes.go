@@ -168,6 +168,13 @@ func DeleteKubernetesCluster(id int, clusterName string) error {
 	if hasPods {
 		return fmt.Errorf("kubernetes cluster %s still has pod endpoints, please remove pod objects first", clusterName)
 	}
+	var activeLogPolicies int
+	if _, err = x.SQL("select count(*) from kubernetes_log_policy where cluster_id=? and enabled=1", id).Get(&activeLogPolicies); err != nil {
+		return err
+	}
+	if activeLogPolicies > 0 {
+		return fmt.Errorf("disable active Kubernetes log policies before removing the cluster")
+	}
 	_, err = x.Exec("delete from kubernetes_cluster where id=?", id)
 	if err != nil {
 		err = fmt.Errorf("Delete db data fail,%s ", err.Error())
@@ -246,7 +253,7 @@ func SyncKubernetesConfig() error {
 		err = fmt.Errorf("Read kubernetes prometheus config template file fail,%s ", err.Error())
 		return err
 	}
-	kubernetesConfigString := ""
+	kubernetesConfigString := kubernetesLogScrapeConfig()
 	tplString := string(tplBytes)
 	for _, kube := range kubernetesTables {
 		tmpKPConfig := tplString + "\n"

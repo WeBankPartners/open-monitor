@@ -1333,3 +1333,40 @@ CREATE TABLE `custom_scrape_config` (
   UNIQUE KEY `uk_custom_scrape_name` (`name`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 #@v3.7.9.8-end@;
+
+#@v3.7.9.15-begin@;
+CREATE TABLE IF NOT EXISTS kubernetes_log_policy (
+  guid char(32) CHARACTER SET ascii NOT NULL PRIMARY KEY,
+  cluster_id int unsigned NOT NULL,
+  namespace varchar(63) CHARACTER SET ascii NOT NULL,
+  workload_id varchar(128) COLLATE utf8mb4_bin NOT NULL,
+  config_key varchar(64) COLLATE utf8mb4_bin NOT NULL,
+  service_group varchar(64) NOT NULL,
+  spec_hash char(32) CHARACTER SET ascii NOT NULL,
+  enabled tinyint(1) NOT NULL DEFAULT 1,
+  revision int unsigned NOT NULL DEFAULT 1,
+  updated_at datetime(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+  UNIQUE KEY uk_kubernetes_log_policy (cluster_id,namespace,workload_id,config_key)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS kubernetes_log_policy_path (
+  policy_guid char(32) CHARACTER SET ascii NOT NULL,
+  log_path varchar(255) COLLATE utf8mb4_bin NOT NULL,
+  monitor_guid varchar(64) NOT NULL PRIMARY KEY,
+  group_guid varchar(64) NOT NULL,
+  UNIQUE KEY uk_kubernetes_log_policy_path (policy_guid,log_path)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS kubernetes_log_pod (
+  endpoint_guid varchar(160) NOT NULL PRIMARY KEY,
+  cluster_id int unsigned NOT NULL,
+  namespace varchar(63) CHARACTER SET ascii NOT NULL,
+  pod_uid varchar(64) CHARACTER SET ascii NOT NULL,
+  workload_id varchar(128) COLLATE utf8mb4_bin NOT NULL,
+  address varchar(64) NOT NULL,
+  ready tinyint(1) NOT NULL DEFAULT 0,
+  applied_hash char(32) CHARACTER SET ascii NOT NULL DEFAULT '',
+  configured_at datetime(6) DEFAULT NULL,
+  UNIQUE KEY uk_kubernetes_log_pod (cluster_id,namespace,pod_uid)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+#@v3.7.9.15-end@;

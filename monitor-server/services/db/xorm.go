@@ -123,6 +123,10 @@ func Transaction(actions []*Action) error {
 	}
 	session := x.NewSession()
 	err := session.Begin()
+	if err != nil {
+		session.Close()
+		return err
+	}
 	for _, action := range actions {
 		params := make([]interface{}, 0)
 		params = append(params, action.Sql)

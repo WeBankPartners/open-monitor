@@ -17,6 +17,10 @@ import (
 )
 
 func GetLogMetricByServiceGroup(serviceGroup, metricKey string) (result models.LogMetricQueryObj, err error) {
+	return getLogMetricByServiceGroup(serviceGroup, metricKey, nil, false)
+}
+
+func getLogMetricByServiceGroup(serviceGroup, metricKey string, allowed map[string]bool, legacyExporter bool) (result models.LogMetricQueryObj, err error) {
 	serviceGroupObj, getErr := getSimpleServiceGroup(serviceGroup)
 	if getErr != nil {
 		return result, getErr
@@ -24,11 +28,18 @@ func GetLogMetricByServiceGroup(serviceGroup, metricKey string) (result models.L
 	result.ServiceGroupTable = serviceGroupObj
 	result.Config = []*models.LogMetricMonitorObj{}
 	var logMetricMonitorTable []*models.LogMetricMonitorTable
-	err = x.SQL("select * from log_metric_monitor where service_group=?", serviceGroup).Find(&logMetricMonitorTable)
+	query := "select * from log_metric_monitor where service_group=?"
+	if legacyExporter {
+		query += legacyLogMonitorFilter
+	}
+	err = x.SQL(query, serviceGroup).Find(&logMetricMonitorTable)
 	if err != nil {
 		return
 	}
 	for _, logMetricMonitor := range logMetricMonitorTable {
+		if allowed != nil && !allowed[logMetricMonitor.Guid] {
+			continue
+		}
 		tmpConfig := models.LogMetricMonitorObj{Guid: logMetricMonitor.Guid, ServiceGroup: logMetricMonitor.ServiceGroup, LogPath: logMetricMonitor.LogPath, MetricType: logMetricMonitor.MetricType, MonitorType: logMetricMonitor.MonitorType}
 		tmpConfig.EndpointRel = ListLogMetricEndpointRel(logMetricMonitor.Guid)
 		tmpConfig.JsonConfigList = ListLogMetricJson(logMetricMonitor.Guid)
@@ -57,6 +68,9 @@ func GetLogMetricByServiceGroup(serviceGroup, metricKey string) (result models.L
 		}
 		result.Config = append(result.Config, &tmpConfig)
 	}
+	if allowed != nil {
+		return
+	}
 	result.DBConfig, err = GetDbMetricByServiceGroup(serviceGroup, metricKey)
 	if err != nil {
 		err = fmt.Errorf("query db metric config fail,%s ", err.Error())
@@ -72,8 +86,11 @@ func GetLogMetricByEndpoint(endpoint, metricKey string, onlySource bool) (result
 	} else {
 		err = x.SQL("select distinct t2.service_group from log_metric_endpoint_rel t1 left join log_metric_monitor t2 on t1.log_metric_monitor=t2.guid where t1.source_endpoint=? or t1.target_endpoint=?", endpoint, endpoint).Find(&endpointServiceRelTable)
 	}
+	if err != nil {
+		return
+	}
 	for _, v := range endpointServiceRelTable {
-		tmpObj, tmpErr := GetLogMetricByServiceGroup(v.ServiceGroup, metricKey)
+		tmpObj, tmpErr := getLogMetricByServiceGroup(v.ServiceGroup, metricKey, nil, onlySource)
 		if tmpErr != nil {
 			err = tmpErr
 			break

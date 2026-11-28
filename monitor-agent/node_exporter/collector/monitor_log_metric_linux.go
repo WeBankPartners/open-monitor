@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 
 	//"github.com/dlclark/regexp2"
@@ -17,7 +18,6 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	//"regexp"
-	"os/exec"
 	"strconv"
 	"strings"
 	"sync"
@@ -96,7 +96,6 @@ type logMetricMonitorNeObj struct {
 	TailLastUnixTime   int64                  `json:"-"`
 	DestroyChan        chan int               `json:"-"`
 	TailDataCancelChan chan int               `json:"-"`
-	MultiPathNum       int                    `json:"-"`
 }
 
 type logMetricGroupNeObj struct {
@@ -379,11 +378,14 @@ func (c *logMetricMonitorNeObj) tailLogFile(logPath string, destroyChan chan int
 		case line := <-logTailSession.Lines:
 			if line == nil {
 				destroyFlag = true
-				level.Error(monitorLogger).Log("log_metric -> tailMultiLog -> tailSessionBreak", fmt.Sprintf("path:%s,serviceGroup:%s reason:%v ", logPath, c.ServiceGroup, c.TailSession.Err()))
+				level.Error(monitorLogger).Log("log_metric -> tailMultiLog -> tailSessionBreak", fmt.Sprintf("path:%s,serviceGroup:%s reason:%v ", logPath, c.ServiceGroup, logTailSession.Err()))
 				break
 			}
-			//level.Info(monitorLogger).Log("log_metric -> get_new_line", fmt.Sprintf("path:%s,serviceGroup:%s,text:%s", c.Path, c.ServiceGroup, line.Text))
-			c.DataChan <- line.Text
+			select {
+			case c.DataChan <- line.Text:
+			case <-destroyChan:
+				destroyFlag = true
+			}
 		}
 		if destroyFlag {
 			break
@@ -395,25 +397,36 @@ func (c *logMetricMonitorNeObj) tailLogFile(logPath string, destroyChan chan int
 
 func (c *logMetricMonitorNeObj) startMultiPath() {
 	level.Info(monitorLogger).Log("log_metric -> startLogMetricMonitorNeObj__startMultiPath", fmt.Sprintf("path:%s,serviceGroup:%s", c.Path, c.ServiceGroup))
-	pathList := listMatchLogPath(c.Path)
-	if len(pathList) == 0 {
-		level.Warn(monitorLogger).Log("log_metric -> startMultiPath_cannotMatchAnyFile", fmt.Sprintf("path:%s,serviceGroup:%s", c.Path, c.ServiceGroup))
-		return
-	}
-	c.MultiPathNum = len(pathList)
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
 	go c.startHandleTailData()
-	var destroyChanList []chan int
-	for _, targetFilePath := range pathList {
-		tmpDestroyChan := make(chan int, 1)
-		go c.tailLogFile(targetFilePath, tmpDestroyChan)
-		destroyChanList = append(destroyChanList, tmpDestroyChan)
+	readers := make(map[string]chan int)
+	for {
+		matches := make(map[string]bool)
+		for _, filename := range listMatchLogPath(c.Path) {
+			matches[filename] = true
+			if _, exists := readers[filename]; !exists {
+				destroy := make(chan int, 1)
+				readers[filename] = destroy
+				go c.tailLogFile(filename, destroy)
+			}
+		}
+		for filename, destroy := range readers {
+			if !matches[filename] {
+				destroy <- 1
+				delete(readers, filename)
+			}
+		}
+		select {
+		case <-ticker.C:
+		case <-c.DestroyChan:
+			for _, destroy := range readers {
+				destroy <- 1
+			}
+			c.TailDataCancelChan <- 1
+			return
+		}
 	}
-	<-c.DestroyChan
-	for _, tmpDestroyChan := range destroyChanList {
-		tmpDestroyChan <- 1
-	}
-	c.TailDataCancelChan <- 1
-	level.Info(monitorLogger).Log("log_metric -> startLogMetricMonitorNeObj__endMultiPath", fmt.Sprintf("path:%s,serviceGroup:%s", c.Path, c.ServiceGroup))
 }
 
 func (c *logMetricMonitorNeObj) startFileHandlerCheck() {
@@ -539,19 +552,9 @@ func (c *logMetricMonitorNeObj) update(input *logMetricMonitorNeObj) {
 	}
 	c.MetricConfig = newMetricConfigList
 	c.TargetEndpoint = input.TargetEndpoint
-	c.ServiceGroup = input.ServiceGroup
 	c.MetricGroupConfig = newMetricGroupList
 	level.Info(monitorLogger).Log("updateLogMetricMonitorNeObj_MetricGroupConfig: ", fmt.Sprintf("len:%d", len(c.MetricGroupConfig)))
 	c.Lock.Unlock()
-	if strings.Contains(c.Path, "*") {
-		if c.MultiPathNum > 0 {
-			level.Info(monitorLogger).Log("start_updateLogMetricMonitorNeObj_destroy_*: ", c.Path)
-			c.DestroyChan <- 1
-			level.Info(monitorLogger).Log("end_updateLogMetricMonitorNeObj_destroy_*: ", c.Path)
-		}
-		time.Sleep(500 * time.Millisecond)
-		go c.startMultiPath()
-	}
 }
 
 func initLogMetricGroupNeObj(metricGroupObj *logMetricGroupNeObj) {
@@ -633,37 +636,56 @@ func (c *logMetricMonitorNeObj) destroy() {
 
 func LogMetricMonitorHttpHandle(w http.ResponseWriter, r *http.Request) {
 	logMetricHttpLock.Lock()
+	defer logMetricHttpLock.Unlock()
 	var err error
-	defer func(returnErr error) {
-		logMetricHttpLock.Unlock()
+	defer func() {
 		responseObj := logMetricNodeExporterResponse{Status: "OK", Message: "success"}
-		if returnErr != nil {
-			returnErr = fmt.Errorf("Handel log metric monitor http request fail,%s ", returnErr.Error())
-			responseObj = logMetricNodeExporterResponse{Status: "ERROR", Message: returnErr.Error()}
-			level.Error(monitorLogger).Log("error", returnErr.Error())
+		if err != nil {
+			responseObj = logMetricNodeExporterResponse{Status: "ERROR", Message: err.Error()}
+			level.Error(monitorLogger).Log("error", err.Error())
 		}
 		b, _ := json.Marshal(responseObj)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		w.Write(b)
-	}(err)
+	}()
 	var requestParamBuff []byte
 	requestParamBuff, err = ioutil.ReadAll(r.Body)
 	if err != nil {
 		return
 	}
-	err = LogMetricMonitorHandleAction(requestParamBuff)
-	if err == nil {
-		LogMetricSaveConfig(requestParamBuff)
+	params, err := parseLogMetricConfig(requestParamBuff)
+	if err != nil {
+		return
 	}
+	if err = LogMetricSaveConfig(requestParamBuff); err != nil {
+		return
+	}
+	applyLogMetricConfig(params)
 }
 
 func LogMetricMonitorHandleAction(requestParamBuff []byte) error {
-	var param []*logMetricMonitorNeObj
-	err := json.Unmarshal(requestParamBuff, &param)
-	if err != nil {
-		return err
+	params, err := parseLogMetricConfig(requestParamBuff)
+	if err == nil {
+		applyLogMetricConfig(params)
 	}
+	return err
+}
+
+func parseLogMetricConfig(requestParamBuff []byte) ([]*logMetricMonitorNeObj, error) {
+	var param []*logMetricMonitorNeObj
+	if err := json.Unmarshal(requestParamBuff, &param); err != nil {
+		return nil, err
+	}
+	for _, job := range param {
+		if job == nil || !checkPathLegal(job.Path) {
+			return nil, fmt.Errorf("invalid log metric path")
+		}
+	}
+	return param, nil
+}
+
+func applyLogMetricConfig(param []*logMetricMonitorNeObj) {
 	var tmpLogMetricObjJobs []*logMetricMonitorNeObj
 	deletePathMap := make(map[string]int)
 	for _, logMetricMonitorJob := range logMetricMonitorJobs {
@@ -704,29 +726,33 @@ func LogMetricMonitorHandleAction(requestParamBuff []byte) error {
 		if !addFlag {
 			continue
 		}
-		if !checkPathLegal(paramObj.Path) {
-			level.Warn(monitorLogger).Log("log metric checkPathLegal:", fmt.Sprintf("serviceGroup:%s,path:%s", paramObj.ServiceGroup, paramObj.Path))
-			continue
-		}
 		// add config
 		newLogMetricObj := logMetricMonitorNeObj{Path: paramObj.Path, ServiceGroup: paramObj.ServiceGroup, Lock: new(sync.RWMutex)}
 		newLogMetricObj.new(paramObj)
 		tmpLogMetricObjJobs = append(tmpLogMetricObjJobs, &newLogMetricObj)
 	}
 	logMetricMonitorJobs = tmpLogMetricObjJobs
-	return nil
 }
 
-func LogMetricSaveConfig(requestParamBuff []byte) {
-	err := ioutil.WriteFile(log_metricMonitorFilePath, requestParamBuff, 0644)
+func LogMetricSaveConfig(requestParamBuff []byte) error {
+	file, err := ioutil.TempFile(filepath.Dir(log_metricMonitorFilePath), ".log-metric-*")
 	if err != nil {
-		level.Error(monitorLogger).Log("logMetricSaveConfig", err.Error())
-	} else {
-		level.Info(monitorLogger).Log("logMetricSaveConfig", "success")
+		return fmt.Errorf("save log metric configuration: %w", err)
 	}
+	defer os.Remove(file.Name())
+	if _, err = file.Write(requestParamBuff); err != nil {
+		file.Close()
+		return err
+	}
+	if err = file.Close(); err != nil {
+		return err
+	}
+	return os.Rename(file.Name(), log_metricMonitorFilePath)
 }
 
 func LogMetricLoadConfig() {
+	logMetricHttpLock.Lock()
+	defer logMetricHttpLock.Unlock()
 	b, err := ioutil.ReadFile(log_metricMonitorFilePath)
 	if err != nil {
 		level.Warn(monitorLogger).Log("logMetricLoadConfig", err.Error())
@@ -1197,24 +1223,11 @@ func getFileLastUpdatedTime(filePath string) (unixTime int64, err error) {
 }
 
 func listMatchLogPath(inputPath string) (result []string) {
-	var fileName string
-	if lastPathIndex := strings.LastIndex(inputPath, "/"); lastPathIndex >= 0 {
-		fileName = inputPath[lastPathIndex+1:]
-	}
-	if fileName == "" {
-		fmt.Printf("log path illgal : %s \n", inputPath)
-		return
-	}
-	cmdString := fmt.Sprintf("ls -1 %s", inputPath)
-	cmd := exec.Command("bash", "-c", cmdString)
-	b, err := cmd.Output()
-	if err != nil {
-		fmt.Printf("list log path:%s fail : %v \n", cmdString, err)
-		return
-	}
-	for _, row := range strings.Split(string(b), "\n") {
-		if row != "" {
-			result = append(result, row)
+	matches, _ := filepath.Glob(inputPath)
+	for _, filename := range matches {
+		info, err := os.Stat(filename)
+		if err == nil && info.Mode().IsRegular() {
+			result = append(result, filename)
 		}
 	}
 	return

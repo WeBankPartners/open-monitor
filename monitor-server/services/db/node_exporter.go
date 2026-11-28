@@ -36,6 +36,10 @@ func SyncLogMetricExporterConfig(endpoints []string) error {
 }
 
 func updateEndpointLogMetric(endpointGuid string) error {
+	if strings.HasPrefix(endpointGuid, "k8slog_") {
+		WakeKubernetesLogSync()
+		return nil
+	}
 	logMetricConfig, err := GetLogMetricByEndpoint(endpointGuid, "", true)
 	if err != nil {
 		return fmt.Errorf("Query endpoint:%s log metric config fail,%s ", endpointGuid, err.Error())
@@ -49,30 +53,33 @@ func updateEndpointLogMetric(endpointGuid string) error {
 	}
 	b, _ := json.Marshal(syncParam)
 	log.Info(nil, log.LOGGER_APP, "sync log metric data", zap.String("endpoint", endpointGuid), zap.String("body", string(b)))
-	req, _ := http.NewRequest(http.MethodPost, fmt.Sprintf("http://%s/log_metric/config", endpointObj.AgentAddress), bytes.NewReader(b))
-	timeOutCtx, _ := context.WithTimeout(context.Background(), 10*time.Second)
-	req.WithContext(timeOutCtx)
-	req.Header.Set("Content-Type", "application/json")
-	resp, respErr := http.DefaultClient.Do(req)
-	if respErr != nil {
-		return fmt.Errorf("Do http request to %s fail,%s ", endpointObj.AgentAddress, respErr.Error())
+	return sendLogMetricConfig(http.DefaultClient, endpointObj.AgentAddress, b)
+}
+
+func sendLogMetricConfig(client *http.Client, address string, payload []byte) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("http://%s/log_metric/config", address), bytes.NewReader(payload))
+	if err != nil {
+		return err
 	}
-	b, _ = ioutil.ReadAll(resp.Body)
-	resp.Body.Close()
-	if resp.StatusCode != 200 {
-		return fmt.Errorf("Do http request to %s fail,status code:%d ", endpointObj.AgentAddress, resp.StatusCode)
+	req.Header.Set("Content-Type", "application/json")
+	resp, respErr := client.Do(req)
+	if respErr != nil {
+		return fmt.Errorf("send log rules to %s: %w", address, respErr)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("exporter %s returned HTTP %d", address, resp.StatusCode)
 	}
 	var response models.LogMetricNodeExporterResponse
-	err = json.Unmarshal(b, &response)
-	log.Debug(nil, log.LOGGER_APP, "response", zap.String("body", string(b)))
-	if err == nil {
-		if response.Status == "OK" {
-			return nil
-		} else {
-			return fmt.Errorf(response.Message)
-		}
+	if err = json.NewDecoder(resp.Body).Decode(&response); err != nil {
+		return fmt.Errorf("decode exporter response: %w", err)
 	}
-	return fmt.Errorf("json unmarhsal reponse body fail,%s ", err.Error())
+	if response.Status != "OK" {
+		return fmt.Errorf("exporter rejected rules: %s", response.Message)
+	}
+	return nil
 }
 
 func transLogMetricConfigToJob(logMetricConfig []*models.LogMetricQueryObj, endpointGuid string) (syncParam []*models.LogMetricMonitorNeObj) {

@@ -254,6 +254,7 @@ func init() {
 		&handlerFuncObj{Url: "/service/db_keyword/db_keyword_config", Method: http.MethodDelete, HandlerFunc: service.DeleteDBKeywordConfig, ApiCode: "service_db_keyword_config_delete"},
 		// service plugin
 		&handlerFuncObj{Url: "/service/plugin/update/path", Method: http.MethodPost, HandlerFunc: service.PluginUpdateServicePath, ApiCode: "service_plugin_update_path"},
+		&handlerFuncObj{Url: "/service/plugin/kubernetes-log/:action", Method: http.MethodPost, HandlerFunc: service.PluginKubernetesLog, ApiCode: "service_plugin_update_path"},
 		&handlerFuncObj{Url: "/alarm/endpoint_group/query", Method: http.MethodGet, HandlerFunc: alarmv2.ListEndpointGroup, ApiCode: "alarm_endpoint_group_query"},
 		&handlerFuncObj{Url: "/alarm/endpoint_group/options", Method: http.MethodGet, HandlerFunc: alarmv2.EndpointGroupOptions, ApiCode: "alarm_endpoint_group_options"},
 		&handlerFuncObj{Url: "/alarm/endpoint_group", Method: http.MethodPost, HandlerFunc: alarmv2.CreateEndpointGroup, ApiCode: "alarm_endpoint_group_create"},

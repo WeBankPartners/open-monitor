@@ -934,6 +934,51 @@
                 </outputParameters>
             </interface>
         </plugin>
+        <plugin name="kubernetes_service_log" targetPackage="" targetEntity="" registerName="" targetEntityFilterRule="">
+            <interface action="upsert" path="/monitor/api/v2/service/plugin/kubernetes-log/upsert" filterRule="" type="EXECUTION">
+                <inputParameters>
+                    <parameter datatype="string" required="N" sensitiveData="N" mappingType="constant" mappingEntityExpression="" multiple="N">clusterGuid</parameter>
+                    <parameter datatype="string" required="N" sensitiveData="N" mappingType="constant" mappingEntityExpression="" multiple="N">clusterName</parameter>
+                    <parameter datatype="string" required="N" sensitiveData="N" mappingType="constant" mappingEntityExpression="" multiple="N">namespace</parameter>
+                    <parameter datatype="string" required="Y" sensitiveData="N" mappingType="constant" mappingEntityExpression="" multiple="N">workloadId</parameter>
+                    <parameter datatype="string" required="Y" sensitiveData="N" mappingType="constant" mappingEntityExpression="" multiple="N">configKey</parameter>
+                    <parameter datatype="string" required="Y" sensitiveData="N" mappingType="constant" mappingEntityExpression="" multiple="N">serviceGroupGuid</parameter>
+                    <parameter datatype="string" required="Y" sensitiveData="N" mappingType="constant" mappingEntityExpression="" multiple="Y">logPathList</parameter>
+                    <parameter datatype="string" required="Y" sensitiveData="N" mappingType="constant" mappingEntityExpression="" multiple="N">logMonitorTemplate</parameter>
+                    <parameter datatype="string" required="Y" sensitiveData="N" mappingType="constant" mappingEntityExpression="" multiple="N">logMonitorPrefixCode</parameter>
+                    <parameter datatype="string" required="N" sensitiveData="N" mappingType="constant" mappingEntityExpression="" multiple="N">logMonitorName</parameter>
+                    <parameter datatype="object" required="N" sensitiveData="N" mappingType="constant" mappingEntityExpression="" multiple="Y">logServiceCodeList</parameter>
+                </inputParameters>
+                <outputParameters>
+                    <parameter datatype="string" sensitiveData="N" mappingType="context">errorCode</parameter>
+                    <parameter datatype="string" sensitiveData="N" mappingType="context">errorMessage</parameter>
+                    <parameter datatype="string" sensitiveData="N" mappingType="context">configGuid</parameter>
+                    <parameter datatype="string" sensitiveData="N" mappingType="context">status</parameter>
+                </outputParameters>
+            </interface>
+            <interface action="status" path="/monitor/api/v2/service/plugin/kubernetes-log/status" filterRule="" type="EXECUTION">
+                <inputParameters>
+                    <parameter datatype="string" required="Y" sensitiveData="N" mappingType="constant" mappingEntityExpression="" multiple="N">configGuid</parameter>
+                </inputParameters>
+                <outputParameters>
+                    <parameter datatype="string" sensitiveData="N" mappingType="context">errorCode</parameter>
+                    <parameter datatype="string" sensitiveData="N" mappingType="context">errorMessage</parameter>
+                    <parameter datatype="string" sensitiveData="N" mappingType="context">configGuid</parameter>
+                    <parameter datatype="string" sensitiveData="N" mappingType="context">status</parameter>
+                </outputParameters>
+            </interface>
+            <interface action="disable" path="/monitor/api/v2/service/plugin/kubernetes-log/disable" filterRule="" type="EXECUTION">
+                <inputParameters>
+                    <parameter datatype="string" required="Y" sensitiveData="N" mappingType="constant" mappingEntityExpression="" multiple="N">configGuid</parameter>
+                </inputParameters>
+                <outputParameters>
+                    <parameter datatype="string" sensitiveData="N" mappingType="context">errorCode</parameter>
+                    <parameter datatype="string" sensitiveData="N" mappingType="context">errorMessage</parameter>
+                    <parameter datatype="string" sensitiveData="N" mappingType="context">configGuid</parameter>
+                    <parameter datatype="string" sensitiveData="N" mappingType="context">status</parameter>
+                </outputParameters>
+            </interface>
+        </plugin>
         <plugin name="alarm" targetPackage="" targetEntity="" registerName="" targetEntityFilterRule="">
             <interface action="close" path="/monitor/entities/alarm/close" filterRule="" type="EXECUTION">
                 <inputParameters>

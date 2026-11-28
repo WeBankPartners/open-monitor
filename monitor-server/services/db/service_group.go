@@ -554,7 +554,9 @@ func UpdateLogKeywordConfigAction(logKeyword *models.LogKeywordMonitorTable, end
 
 func UpdateLogMetricConfigByServiceGroup(serviceGroup string, endpointTypeMap map[string][]string) (err error) {
 	var logMetricTable []*models.LogMetricMonitorTable
-	x.SQL("select * from log_metric_monitor where service_group=?", serviceGroup).Find(&logMetricTable)
+	if err = x.SQL("select * from log_metric_monitor where service_group=?"+legacyLogMonitorFilter, serviceGroup).Find(&logMetricTable); err != nil {
+		return
+	}
 	if len(logMetricTable) == 0 {
 		return
 	}

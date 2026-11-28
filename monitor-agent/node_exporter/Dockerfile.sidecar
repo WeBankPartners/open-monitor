@@ -1,0 +1,24 @@
+FROM golang:1.26.2-alpine AS build
+
+RUN apk add --no-cache gcc musl-dev pcre-dev pcre-static
+WORKDIR /go/src/github.com/WeBankPartners/open-monitor/monitor-agent/node_exporter
+COPY . .
+RUN CGO_ENABLED=1 GO111MODULE=off go build -trimpath \
+    -ldflags "-s -w -linkmode external -extldflags -static" \
+    -o /out/node_exporter .
+
+FROM alpine:3.22.2
+
+ARG REVISION
+LABEL org.opencontainers.image.revision=$REVISION
+RUN apk add --no-cache bash procps-ng \
+    && mkdir -p /app/monitor/data \
+    && chown 65534:65534 /app/monitor/data
+WORKDIR /app/monitor
+COPY --from=build /out/node_exporter /bin/node_exporter
+COPY LICENSE NOTICE ./
+
+USER 65534:65534
+EXPOSE 9100
+ENTRYPOINT ["/bin/node_exporter"]
+CMD ["--collector.disable-defaults", "--collector.log_monitor", "--collector.log_metric_monitor"]

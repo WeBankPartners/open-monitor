@@ -84,7 +84,7 @@ func PluginUpdateServicePathAction(input *models.PluginUpdateServicePathRequestO
 
 func updateServiceLogMetricPath(pathList []string, serviceGroup, monitorType string, sourceTargetMap map[string]string, logMonitorTemplateGuid, logMonitorPrefixCode, logMonitorName, operator string, roles []string, errMsgObj *models.ErrorTemplate, logServiceCodeList []*models.PluginUpdateServiceCodeObj) (err error) {
 	var logMetricTable []*models.LogMetricMonitorTable
-	err = x.SQL("select * from log_metric_monitor where service_group=?", serviceGroup).Find(&logMetricTable)
+	err = x.SQL("select * from log_metric_monitor where service_group=?"+legacyLogMonitorFilter, serviceGroup).Find(&logMetricTable)
 	if err != nil {
 		return
 	}
