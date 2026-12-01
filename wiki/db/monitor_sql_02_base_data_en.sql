@@ -1370,7 +1370,7 @@ CREATE TABLE IF NOT EXISTS kubernetes_log_pod (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 #@v3.7.9.15-end@;
 
-#@v3.7.9.16-begin@;
+#@v3.7.9.19-begin@;
 ALTER TABLE kubernetes_cluster ADD COLUMN kube_state_metrics_url varchar(1024) NOT NULL DEFAULT '';
 
 INSERT INTO monitor_type(guid,display_name,system_type,create_user,create_time)
@@ -1446,4 +1446,4 @@ INSERT INTO alarm_strategy
 INSERT INTO alarm_strategy_metric(guid,alarm_strategy,metric,`condition`,`last`,crc_hash,create_time,update_time)
 SELECT concat('condition_',substring(guid,10)),guid,metric,`condition`,`last`,MD5(guid),NOW(),NOW()
 FROM alarm_strategy WHERE endpoint_group='default_k8s_group';
-#@v3.7.9.16-end@;
+#@v3.7.9.19-end@;
