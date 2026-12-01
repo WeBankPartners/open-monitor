@@ -70,5 +70,7 @@ type FileSdObj struct {
 }
 
 type FileSdLabel struct {
-	EGuid string `json:"e_guid"`
+	EGuid       string `json:"e_guid"`
+	Scheme      string `json:"__scheme__,omitempty"`
+	MetricsPath string `json:"__metrics_path__,omitempty"`
 }

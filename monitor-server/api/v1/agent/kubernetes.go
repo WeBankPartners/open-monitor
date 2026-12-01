@@ -76,6 +76,10 @@ func UpdateKubernetesCluster(c *gin.Context) {
 				}
 				err = db.UpdateKubernetesCluster(param)
 			} else {
+				if strings.TrimSpace(param.Token) == "" {
+					mid.ReturnValidateError(c, "token is required")
+					return
+				}
 				// 新增时检查集群名称是否已存在
 				existingClusters, checkErr := db.ListKubernetesCluster(param.ClusterName)
 				if checkErr != nil {
@@ -126,17 +130,18 @@ type k8sClusterRequestObj struct {
 }
 
 type k8sClusterRequestInputObj struct {
-	Guid              string `json:"guid"` // 实例名
-	CallbackParameter string `json:"callbackParameter"`
-	ClusterName       string `json:"clusterName"`
-	Namespace         string `json:"namespace"`
-	ApiServer         string `json:"apiServer"`
-	Token             string `json:"token"`
-	PodName           string `json:"podName"`
-	PodGroup          string `json:"podGroup"`
-	PodMonitorKey     string `json:"podMonitorKey"` // endpointGuid,删除时候和更新时候用
-	Ip                string `json:"ip"`            // serviceIP
-	NodeIp            string `json:"nodeIp"`        // 真实ip,更新时候需要传递过来
+	Guid                string  `json:"guid"` // 实例名
+	CallbackParameter   string  `json:"callbackParameter"`
+	ClusterName         string  `json:"clusterName"`
+	Namespace           string  `json:"namespace"`
+	ApiServer           string  `json:"apiServer"`
+	Token               string  `json:"token"`
+	KubeStateMetricsURL *string `json:"kubeStateMetricsUrl"`
+	PodName             string  `json:"podName"`
+	PodGroup            string  `json:"podGroup"`
+	PodMonitorKey       string  `json:"podMonitorKey"` // endpointGuid,删除时候和更新时候用
+	Ip                  string  `json:"ip"`            // serviceIP
+	NodeIp              string  `json:"nodeIp"`        // 真实ip,更新时候需要传递过来
 }
 
 func PluginKubernetesCluster(c *gin.Context) {
@@ -227,7 +232,7 @@ func handleAddKubernetesCluster(input k8sClusterRequestInputObj) error {
 		return err
 	}
 	// 名称不存在，执行新增操作
-	err = db.AddKubernetesCluster(m.KubernetesClusterParam{ClusterName: input.ClusterName, Ip: ip, Port: port, Token: input.Token, Guid: input.Guid})
+	err = db.AddKubernetesCluster(m.KubernetesClusterParam{ClusterName: input.ClusterName, Ip: ip, Port: port, Token: input.Token, Guid: input.Guid, KubeStateMetricsURL: input.KubeStateMetricsURL})
 	return err
 }
 

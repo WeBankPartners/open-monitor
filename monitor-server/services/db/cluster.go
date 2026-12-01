@@ -122,7 +122,7 @@ func GetSdFileListByStep(step int, cluster string) (result m.ServiceDiscoverFile
 	}
 	result = m.ServiceDiscoverFileList{}
 	for _, v := range endpointTables {
-		if v.MonitorType == "snmp" || v.MonitorType == "process" || v.MonitorType == "custom" || v.MonitorType == "pod" {
+		if v.MonitorType == "snmp" || v.MonitorType == "process" || v.MonitorType == "custom" || v.MonitorType == "pod" || v.MonitorType == "k8s" {
 			continue
 		}
 		// 对于所有类型，如果 AgentAddress 为空则跳过，避免生成空 targets

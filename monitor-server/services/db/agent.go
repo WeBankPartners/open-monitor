@@ -146,7 +146,10 @@ func AddCustomMetric(param m.TransGatewayMetricDto) error {
 }
 
 func DeleteEndpoint(guid, operator string) error {
-	var actions []*Action
+	return deleteEndpoint(guid, operator, nil)
+}
+
+func deleteEndpoint(guid, operator string, actions []*Action) error {
 	nowTime := time.Now().Format(m.DatetimeFormat)
 	actions = append(actions, &Action{Sql: "DELETE FROM endpoint_metric WHERE endpoint_id IN (SELECT id FROM endpoint WHERE guid=?)", Param: []interface{}{guid}})
 	actions = append(actions, &Action{Sql: "DELETE FROM endpoint WHERE guid=?", Param: []interface{}{guid}})

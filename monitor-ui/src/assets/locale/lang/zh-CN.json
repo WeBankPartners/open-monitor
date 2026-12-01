@@ -588,6 +588,8 @@
   "m_select_valid_time_range": "请选择合法的时间范围",
   "m_cluster": "集群",
   "m_pod_name": "Pod名称",
+  "m_kube_state_metrics_url": "kube-state-metrics 地址",
+  "m_kube_state_metrics_url_placeholder": "选填，例如 http://10.4.20.3:31980/metrics",
   "m_template_filter": "模板筛选",
   "m_custom_scrape": "自定义采集",
   "m_custom_scrape_yaml": "Prometheus YAML",

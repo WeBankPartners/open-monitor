@@ -76,6 +76,9 @@ func startCheckPrometheusConfig() {
 		}
 		go checkSdConfigTime(refreshAll)
 		go checkRuleConfigTime(refreshAll)
+		if err := SyncKubernetesConfig(); err != nil {
+			log.Error(nil, log.LOGGER_APP, "Sync Kubernetes monitoring configuration failed", zap.Error(err))
+		}
 		jobCount = jobCount + 1
 	}
 }

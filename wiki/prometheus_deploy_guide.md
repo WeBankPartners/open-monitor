@@ -226,3 +226,16 @@ if prometheus01 down
 	docker run --name prometheus02 --volume prometheus-tsdb:/prometheus --volume /app/docker/prometheus:/etc/prometheus  -d -p 9090:9090  prom/prometheus --config.file=/etc/prometheus/prometheus.yml --web.enable-lifecycle
 	```
 
+## Kubernetes 集群健康监控
+
+在 Open Monitor 的集群配置中填写 Prometheus 可访问的 kube-state-metrics URL，例如 `http://10.4.20.3:31980/metrics`。已有集群可在升级后编辑补填。每个集群自动关联一个 `k8s` 监控对象，可在默认对象组中调整健康告警的阈值、持续时间和通知。集群配置页管理采集地址和对象生命周期。
+
+Service 后端规则需要 kube-state-metrics 采集 `services`、`endpointslices`，并在现有 `--metric-labels-allowlist` 中加入以下配置。
+
+```text
+endpointslices=[kubernetes.io/service-name,endpointslice.kubernetes.io/managed-by],services=[open-monitor.io/expect-ready-backends]
+```
+
+规则会检查最近一小时有过 Kubernetes 控制器管理的 EndpointSlice 的 Service。如果要求新 Service 从首次部署起就检查后端，或要求使用自管端点的 Service 始终检查后端，在该 Service 上加 `open-monitor.io/expect-ready-backends: "true"` 标签。以 `ExternalName` 方式提供的 Service 不参与该规则。
+
+PVC 剩余空间和 inode 来自现有 kubelet 抓取的 `kubelet_volume_stats_*`。先在 Prometheus 确认目标 PVC 已挂载且有这组指标。缺少卷统计时，剩余空间指标返回无数据。

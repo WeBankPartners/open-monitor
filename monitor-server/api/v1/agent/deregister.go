@@ -54,6 +54,9 @@ func DeregisterAgent(c *gin.Context) {
 }
 
 func DeregisterJob(endpointObj m.EndpointTable, operator string) error {
+	if endpointObj.ExportType == "k8s" {
+		return fmt.Errorf("Kubernetes cluster endpoints are removed through cluster configuration")
+	}
 	var err error
 	guid := endpointObj.Guid
 	pingExporterFlag := false

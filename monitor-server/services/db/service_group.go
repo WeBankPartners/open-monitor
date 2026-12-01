@@ -354,17 +354,17 @@ func ListServiceGroupEndpoint(serviceGroup, monitorType string, agentOnly bool) 
 		return
 	}
 	result = []*models.ServiceGroupEndpointListObj{}
-	var endpointServiceRel []*models.EndpointServiceRelTable
 	groupFilter, params := createListParams(guidList, "")
-	query := "select distinct t1.endpoint from endpoint_service_rel t1 join endpoint_new t2 on t1.endpoint=t2.guid where t1.service_group in (" +
-		groupFilter + ") and t2.monitor_type=?"
+	query := `SELECT DISTINCT e.guid,
+		CASE WHEN e.monitor_type IN ('pod','k8s') THEN COALESCE(NULLIF(pod_endpoint.name, ''), NULLIF(e.name, ''), e.guid)
+		ELSE e.guid END AS display_name
+		FROM endpoint_service_rel r JOIN endpoint_new e ON r.endpoint=e.guid
+		LEFT JOIN endpoint pod_endpoint ON e.monitor_type='pod' AND e.guid=pod_endpoint.guid
+		WHERE r.service_group IN (` + groupFilter + ") AND e.monitor_type=?"
 	if agentOnly {
-		query += " and t2.agent_address<>''"
+		query += " AND e.agent_address<>''"
 	}
-	err = x.SQL(query, append(params, monitorType)...).Find(&endpointServiceRel)
-	for _, v := range endpointServiceRel {
-		result = append(result, &models.ServiceGroupEndpointListObj{Guid: v.Endpoint, DisplayName: v.Endpoint})
-	}
+	err = x.SQL(query, append(params, monitorType)...).Find(&result)
 	return
 }
 

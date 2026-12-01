@@ -99,6 +99,9 @@ func startSyncAgentManagerJob(url string) {
 }
 
 func AgentRegister(param m.RegisterParamNew, operator string) (validateMessage, guid string, err error) {
+	if param.Type == "k8s" {
+		return "", "", fmt.Errorf("Kubernetes cluster endpoints are created by cluster registration")
+	}
 	if AgentManagerServer == "" && param.AgentManager {
 		return validateMessage, guid, fmt.Errorf("agent manager server not found,can not enable agent manager ")
 	}

@@ -162,7 +162,7 @@
           <label class="required-tip">*</label>
           <label v-show="veeErrors.has('exporter_type')" class="is-danger">{{ veeErrors.first('exporter_type')}}</label>
         </div>
-        <div class="marginbottom params-each" v-if="!(['ping','http', 'snmp', 'process', 'pod'].includes(endpointRejectModel.addRow.type))">
+        <div class="marginbottom params-each" v-if="!(['ping','http', 'snmp', 'process', 'pod', 'k8s'].includes(endpointRejectModel.addRow.type))">
           <label class="col-md-2 label-name">{{$t('m_button_port')}}:</label>
           <input v-validate="'required|isNumber'" v-model="endpointRejectModel.addRow.port" :disabled="isReviewMode" name="port" :class="{'red-border': veeErrors.has('port')}" type="text" class="col-md-9 form-control model-input c-dark" />
           <label class="required-tip">*</label>
@@ -190,7 +190,7 @@
             <input :placeholder="$t('m_processTags')" v-model="endpointRejectModel.addRow.tags" :disabled="isReviewMode" type="text" class="col-md-9 form-control model-input c-dark" />
           </div>
         </template>
-        <template>
+        <template v-if="endpointRejectModel.addRow.type !== 'k8s'">
           <div v-if="endpointRejectModel.addRow.type !== 'process'">
             <label class="col-md-2 label-name">{{$t('m_field_ip')}}:</label>
             <input v-validate="'required'" :placeholder="$t('m_field_ip')" :disabled="isReviewMode || disabledIp" v-model="endpointRejectModel.addRow.ip" name="ip" :class="{'red-border': veeErrors.has('ip')}" type="text" class="col-md-9 form-control model-input c-dark" />
@@ -206,6 +206,10 @@
             </Select>
           </div>
         </template>
+        <div class="marginbottom params-each" v-if="endpointRejectModel.addRow.type === 'k8s'">
+          <label class="col-md-2 label-name">{{ $t('m_kube_state_metrics_url') }}</label>
+          <input :value="endpointRejectModel.addRow.url || '-'" disabled type="text" class="col-md-9 form-control c-dark" />
+        </div>
         <div class="marginbottom params-each" v-if="endpointRejectModel.addRow.type === 'pod'">
           <label class="col-md-2 label-name">{{$t('m_cluster')}}:</label>
           <Select filterable clearable v-model="endpointRejectModel.addRow.kubernetes_cluster" :disabled="!endpointRejectModel.isAdd || isReviewMode" style="width: 513px">
@@ -663,7 +667,7 @@ export default {
         {
           title: this.$t('m_tableKey_endpoint'),
           width: 250,
-          key: 'guid',
+          key: 'display_name',
           tooltip: true
         },
         {
@@ -739,7 +743,7 @@ export default {
                   <Icon type="md-eye" />
                 </Button>
               </Tooltip>
-              <Tooltip placement="top" max-width="400" transfer content={this.$t('m_button_edit')}>
+              {params.row.type !== 'k8s' && <Tooltip placement="top" max-width="400" transfer content={this.$t('m_button_edit')}>
                 <Button class="mr-1" size="small" type="primary" on-click={() => {
                   this.endpointRejectModel.modalFooter = null
                   this.isReviewMode = false
@@ -747,7 +751,7 @@ export default {
                 }}>
                   <Icon type="md-create" />
                 </Button>
-              </Tooltip>
+              </Tooltip>}
               <Tooltip placement="top" max-width="400" transfer content={this.$t('m_button_maintenanceWindow')}>
                 <Button class="mr-1" size="small" on-click={() => this.maintenanceWindow(params.row)} type="primary">
                   <Icon type="ios-build" />
@@ -758,7 +762,7 @@ export default {
                   <Icon type="md-warning" />
                 </Button>
               </Tooltip>
-              <Poptip
+              {params.row.type !== 'k8s' && <Poptip
                 confirm
                 transfer
                 title={this.$t('m_delConfirm_tip')}
@@ -769,7 +773,7 @@ export default {
                 }}>
                   <Icon type="md-trash" />
                 </Button>
-              </Poptip>
+              </Poptip>}
             </div>
           )
         }
@@ -868,9 +872,7 @@ export default {
         if (this.endpointRejectModel.addRow.type === 'pod') {
           this.getClusterList()
         }
-        if (['snmp', 'pod'].includes(this.endpointRejectModel.addRow.type)) {
-          this.endpointRejectModel.supportStep = false
-        }
+        this.endpointRejectModel.supportStep = !['snmp', 'pod', 'k8s'].includes(this.endpointRejectModel.addRow.type)
         this.$root.JQ('#endpoint_reject_model').modal('show')
       })
     },
@@ -1102,7 +1104,7 @@ export default {
         size: 10000,
       }
       await this.request('GET', this.apiCenter.getEndpointTypeNew, params, res => {
-        this.endpointRejectModel.endpointType = res.map(item => ({
+        this.endpointRejectModel.endpointType = res.filter(item => item.guid !== 'k8s').map(item => ({
           label: item.guid,
           value: item.guid,
           systemType: item.system_type // 0 自定义 1 系统
@@ -1288,7 +1290,10 @@ export default {
       this.request('POST', this.apiCenter.endpointManagement.list.api, params, res => {
         this.pagination.total = res.num
         this.pagination.page = parseInt(params.page)
-        this.objectTableData = isEmpty(res.data) ? [] : res.data
+        this.objectTableData = isEmpty(res.data) ? [] : res.data.map(row => ({
+          ...row,
+          display_name: row.display_name || row.guid
+        }))
       })
     },
     onFilterConditionChange: debounce(function () {

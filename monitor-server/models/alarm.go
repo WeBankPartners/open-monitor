@@ -239,15 +239,16 @@ type AlarmEndpointQuery struct {
 }
 
 type AlarmEndpointObj struct {
-	Id         string      `json:"id"`
-	Guid       string      `json:"guid"`
-	Type       string      `json:"type"`
-	GroupsIds  string      `json:"groups_ids"`
-	Tags       string      `json:"tags"`
-	CreateUser string      `json:"create_user"`
-	UpdateUser string      `json:"update_user"`
-	UpdateTime string      `json:"update_time"`
-	Groups     []*GrpTable `json:"groups"`
+	Id          string      `json:"id"`
+	Guid        string      `json:"guid"`
+	DisplayName string      `json:"display_name"`
+	Type        string      `json:"type"`
+	GroupsIds   string      `json:"groups_ids"`
+	Tags        string      `json:"tags"`
+	CreateUser  string      `json:"create_user"`
+	UpdateUser  string      `json:"update_user"`
+	UpdateTime  string      `json:"update_time"`
+	Groups      []*GrpTable `json:"groups"`
 }
 
 type GrpEndpointParam struct {

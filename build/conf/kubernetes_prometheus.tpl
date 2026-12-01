@@ -14,6 +14,10 @@
     relabel_configs:
     - action: labelmap
       regex: __meta_kubernetes_node_label_(.+)
+    - target_label: e_guid
+      replacement: '{{cluster_endpoint_guid}}'
+    - source_labels: [__meta_kubernetes_node_name]
+      target_label: node
     - separator: ;
       regex: (.*)
       target_label: __address__

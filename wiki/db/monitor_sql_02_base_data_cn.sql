@@ -1370,3 +1370,81 @@ CREATE TABLE IF NOT EXISTS kubernetes_log_pod (
   UNIQUE KEY uk_kubernetes_log_pod (cluster_id,namespace,pod_uid)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 #@v3.7.9.15-end@;
+
+#@v3.7.9.16-begin@;
+ALTER TABLE kubernetes_cluster ADD COLUMN kube_state_metrics_url varchar(1024) NOT NULL DEFAULT '';
+
+INSERT INTO monitor_type(guid,display_name,system_type,create_user,create_time)
+VALUES ('k8s','k8s',1,'system',NOW());
+INSERT INTO endpoint_group(guid,display_name,monitor_type,create_user,update_user,update_time)
+VALUES ('default_k8s_group','Kubernetes','k8s','system','system',NOW());
+
+INSERT INTO metric(guid,metric,monitor_type,prom_expr,create_user,update_user,create_time,update_time) VALUES
+  ('k8s_state_metrics_up__k8s','k8s_state_metrics_up','k8s',
+   'max by (e_guid) (up{job="k8s-state-metrics",e_guid="$guid"})','system','system',NOW(),NOW()),
+  ('k8s_kubelet_up__k8s','k8s_kubelet_up','k8s',
+   'max by (e_guid, node) (up{job=~"k8s-kubelet-.+",e_guid="$guid"})','system','system',NOW(),NOW()),
+  ('k8s_pod_not_ready__k8s','k8s_pod_not_ready','k8s',
+   '(1 - max by (e_guid, namespace, pod, uid) (kube_pod_status_ready{job="k8s-state-metrics",e_guid="$guid",condition="true"})) and on (e_guid, namespace, pod, uid) (max by (e_guid, namespace, pod, uid) (kube_pod_status_phase{job="k8s-state-metrics",e_guid="$guid",phase="Running"}) == 1) unless on (e_guid, namespace, pod, uid) kube_pod_deletion_timestamp{job="k8s-state-metrics",e_guid="$guid"}','system','system',NOW(),NOW()),
+  ('k8s_pod_pending__k8s','k8s_pod_pending','k8s',
+   'max by (e_guid, namespace, pod, uid) (kube_pod_status_phase{job="k8s-state-metrics",e_guid="$guid",phase="Pending"}) unless on (e_guid, namespace, pod, uid) kube_pod_deletion_timestamp{job="k8s-state-metrics",e_guid="$guid"}','system','system',NOW(),NOW()),
+  ('k8s_pod_failed__k8s','k8s_pod_failed','k8s',
+   'max by (e_guid, namespace, pod, uid) (kube_pod_status_phase{job="k8s-state-metrics",e_guid="$guid",phase="Failed"})','system','system',NOW(),NOW()),
+  ('k8s_pod_crash_loop__k8s','k8s_pod_crash_loop','k8s',
+   'max by (e_guid, namespace, pod, uid, container) (kube_pod_container_status_waiting_reason{job="k8s-state-metrics",e_guid="$guid",reason="CrashLoopBackOff"})','system','system',NOW(),NOW()),
+  ('k8s_pod_image_pull_error__k8s','k8s_pod_image_pull_error','k8s',
+   'max by (e_guid, namespace, pod, uid, container) (kube_pod_container_status_waiting_reason{job="k8s-state-metrics",e_guid="$guid",reason=~"ErrImagePull|ImagePullBackOff"})','system','system',NOW(),NOW()),
+  ('k8s_pod_container_restarts_15m__k8s','k8s_pod_container_restarts_15m','k8s',
+   'max by (e_guid, namespace, pod, uid, container) (increase(kube_pod_container_status_restarts_total{job="k8s-state-metrics",e_guid="$guid"}[15m]))','system','system',NOW(),NOW()),
+  ('k8s_deployment_unavailable_replicas__k8s','k8s_deployment_unavailable_replicas','k8s',
+   'clamp_min(max by (e_guid, namespace, deployment) (kube_deployment_spec_replicas{job="k8s-state-metrics",e_guid="$guid"}) - max by (e_guid, namespace, deployment) (kube_deployment_status_replicas_available{job="k8s-state-metrics",e_guid="$guid"}), 0)','system','system',NOW(),NOW()),
+  ('k8s_statefulset_unready_replicas__k8s','k8s_statefulset_unready_replicas','k8s',
+   'clamp_min(max by (e_guid, namespace, statefulset) (kube_statefulset_replicas{job="k8s-state-metrics",e_guid="$guid"}) - max by (e_guid, namespace, statefulset) (kube_statefulset_status_replicas_ready{job="k8s-state-metrics",e_guid="$guid"}), 0)','system','system',NOW(),NOW()),
+  ('k8s_daemonset_unavailable_nodes__k8s','k8s_daemonset_unavailable_nodes','k8s',
+   'clamp_min(max by (e_guid, namespace, daemonset) (kube_daemonset_status_desired_number_scheduled{job="k8s-state-metrics",e_guid="$guid"}) - max by (e_guid, namespace, daemonset) (kube_daemonset_status_number_available{job="k8s-state-metrics",e_guid="$guid"}), 0)','system','system',NOW(),NOW()),
+  ('k8s_node_not_ready__k8s','k8s_node_not_ready','k8s',
+   'max by (e_guid, node) (kube_node_status_condition{job="k8s-state-metrics",e_guid="$guid",condition="Ready",status=~"false|unknown"})','system','system',NOW(),NOW()),
+  ('k8s_node_pressure__k8s','k8s_node_pressure','k8s',
+   'max by (e_guid, node, condition) (kube_node_status_condition{job="k8s-state-metrics",e_guid="$guid",condition=~"MemoryPressure|DiskPressure|PIDPressure",status="true"})','system','system',NOW(),NOW()),
+  ('k8s_service_without_ready_backends__k8s','k8s_service_without_ready_backends','k8s',
+   'max by (e_guid, namespace, service) (label_replace(max_over_time(kube_endpointslice_labels{job="k8s-state-metrics",e_guid="$guid",label_kubernetes_io_service_name!="",label_endpointslice_kubernetes_io_managed_by="endpointslice-controller.k8s.io"}[1h]), "service", "$1", "label_kubernetes_io_service_name", "(.+)") or kube_service_labels{job="k8s-state-metrics",e_guid="$guid",label_open_monitor_io_expect_ready_backends="true"})
+   and on (e_guid, namespace, service) (max by (e_guid, namespace, service) (kube_service_spec_type{job="k8s-state-metrics",e_guid="$guid",type!="ExternalName"}) == 1)
+   unless on (e_guid, namespace, service) max by (e_guid, namespace, service) (label_replace((max by (e_guid, namespace, endpointslice) (kube_endpointslice_endpoints{job="k8s-state-metrics",e_guid="$guid",ready!="false",terminating!="true"}) == 1) * on (e_guid, namespace, endpointslice) group_left (label_kubernetes_io_service_name) max by (e_guid, namespace, endpointslice, label_kubernetes_io_service_name) (kube_endpointslice_labels{job="k8s-state-metrics",e_guid="$guid",label_kubernetes_io_service_name!=""}), "service", "$1", "label_kubernetes_io_service_name", "(.+)"))','system','system',NOW(),NOW()),
+  ('k8s_service_load_balancer_without_ingress__k8s','k8s_service_load_balancer_without_ingress','k8s',
+   'max by (e_guid, namespace, service) (kube_service_spec_type{job="k8s-state-metrics",e_guid="$guid",type="LoadBalancer"}) unless on (e_guid, namespace, service) max by (e_guid, namespace, service) (kube_service_status_load_balancer_ingress{job="k8s-state-metrics",e_guid="$guid",ip!=""} or kube_service_status_load_balancer_ingress{job="k8s-state-metrics",e_guid="$guid",hostname!=""})','system','system',NOW(),NOW()),
+  ('k8s_pvc_pending__k8s','k8s_pvc_pending','k8s',
+   '(max by (e_guid, namespace, persistentvolumeclaim) (kube_persistentvolumeclaim_status_phase{job="k8s-state-metrics",e_guid="$guid",phase="Pending"}) unless on (e_guid, namespace, persistentvolumeclaim) (kube_persistentvolumeclaim_info{job="k8s-state-metrics",e_guid="$guid"} and on (e_guid, storageclass) kube_storageclass_info{job="k8s-state-metrics",e_guid="$guid",volume_binding_mode="WaitForFirstConsumer"}))
+   or (max by (e_guid, namespace, persistentvolumeclaim) (kube_persistentvolumeclaim_status_phase{job="k8s-state-metrics",e_guid="$guid",phase="Pending"}) and on (e_guid, namespace, persistentvolumeclaim) kube_pod_spec_volumes_persistentvolumeclaims_info{job="k8s-state-metrics",e_guid="$guid"})','system','system',NOW(),NOW()),
+  ('k8s_pvc_lost__k8s','k8s_pvc_lost','k8s',
+   'max by (e_guid, namespace, persistentvolumeclaim) (kube_persistentvolumeclaim_status_phase{job="k8s-state-metrics",e_guid="$guid",phase="Lost"})','system','system',NOW(),NOW()),
+  ('k8s_pvc_filesystem_available_percent__k8s','k8s_pvc_filesystem_available_percent','k8s',
+   'min by (e_guid, namespace, persistentvolumeclaim) (100 * (max by (e_guid, namespace, persistentvolumeclaim, node, instance, job) (kubelet_volume_stats_available_bytes{job=~"k8s-kubelet-.+",e_guid="$guid"}) / (max by (e_guid, namespace, persistentvolumeclaim, node, instance, job) (kubelet_volume_stats_capacity_bytes{job=~"k8s-kubelet-.+",e_guid="$guid"}) > 0)))','system','system',NOW(),NOW()),
+  ('k8s_pvc_filesystem_inodes_free_percent__k8s','k8s_pvc_filesystem_inodes_free_percent','k8s',
+   'min by (e_guid, namespace, persistentvolumeclaim) (100 * (max by (e_guid, namespace, persistentvolumeclaim, node, instance, job) (kubelet_volume_stats_inodes_free{job=~"k8s-kubelet-.+",e_guid="$guid"}) / (max by (e_guid, namespace, persistentvolumeclaim, node, instance, job) (kubelet_volume_stats_inodes{job=~"k8s-kubelet-.+",e_guid="$guid"}) > 0)))','system','system',NOW(),NOW());
+
+INSERT INTO alarm_strategy
+  (guid,name,endpoint_group,metric,`condition`,`last`,priority,content,notify_enable,notify_delay_second,active_window,update_time,create_user,update_user) VALUES
+  ('strategy_k8s_state_metrics_up','kube-state-metrics 采集失败','default_k8s_group','k8s_state_metrics_up__k8s','==0','2m','high','kube-state-metrics 采集失败',1,0,'00:00-23:59',NOW(),'system','system'),
+  ('strategy_k8s_kubelet_up','Kubelet 采集失败','default_k8s_group','k8s_kubelet_up__k8s','==0','3m','high','Kubelet 采集失败',1,0,'00:00-23:59',NOW(),'system','system'),
+  ('strategy_k8s_pod_not_ready','运行中的 Pod 未就绪','default_k8s_group','k8s_pod_not_ready__k8s','>=1','5m','medium','运行中的 Pod 未就绪',1,0,'00:00-23:59',NOW(),'system','system'),
+  ('strategy_k8s_pod_pending','Pod 长时间 Pending','default_k8s_group','k8s_pod_pending__k8s','>=1','10m','medium','Pod 长时间 Pending',1,0,'00:00-23:59',NOW(),'system','system'),
+  ('strategy_k8s_pod_failed','Pod 进入 Failed 状态','default_k8s_group','k8s_pod_failed__k8s','>=1','0s','medium','Pod 进入 Failed 状态',1,0,'00:00-23:59',NOW(),'system','system'),
+  ('strategy_k8s_pod_crash_loop','Pod 容器反复崩溃','default_k8s_group','k8s_pod_crash_loop__k8s','>=1','5m','high','Pod 容器反复崩溃',1,0,'00:00-23:59',NOW(),'system','system'),
+  ('strategy_k8s_pod_image_pull_error','Pod 容器镜像拉取失败','default_k8s_group','k8s_pod_image_pull_error__k8s','>=1','5m','medium','Pod 容器镜像拉取失败',1,0,'00:00-23:59',NOW(),'system','system'),
+  ('strategy_k8s_pod_container_restarts_15m','Pod 容器在 15 分钟内频繁重启','default_k8s_group','k8s_pod_container_restarts_15m__k8s','>=3','0s','medium','Pod 容器在 15 分钟内频繁重启',1,0,'00:00-23:59',NOW(),'system','system'),
+  ('strategy_k8s_deployment_unavailable_replicas','Deployment 可用副本不足','default_k8s_group','k8s_deployment_unavailable_replicas__k8s','>0','10m','medium','Deployment 可用副本不足',1,0,'00:00-23:59',NOW(),'system','system'),
+  ('strategy_k8s_statefulset_unready_replicas','StatefulSet 就绪副本不足','default_k8s_group','k8s_statefulset_unready_replicas__k8s','>0','10m','high','StatefulSet 就绪副本不足',1,0,'00:00-23:59',NOW(),'system','system'),
+  ('strategy_k8s_daemonset_unavailable_nodes','DaemonSet 可用实例不足','default_k8s_group','k8s_daemonset_unavailable_nodes__k8s','>0','10m','medium','DaemonSet 可用实例不足',1,0,'00:00-23:59',NOW(),'system','system'),
+  ('strategy_k8s_node_not_ready','Kubernetes 节点未就绪','default_k8s_group','k8s_node_not_ready__k8s','>=1','5m','high','Kubernetes 节点未就绪',1,0,'00:00-23:59',NOW(),'system','system'),
+  ('strategy_k8s_node_pressure','Kubernetes 节点资源压力异常','default_k8s_group','k8s_node_pressure__k8s','>=1','5m','high','Kubernetes 节点资源压力异常',1,0,'00:00-23:59',NOW(),'system','system'),
+  ('strategy_k8s_service_without_ready_backends','Kubernetes Service 没有就绪后端','default_k8s_group','k8s_service_without_ready_backends__k8s','>=1','5m','high','Kubernetes Service 没有就绪后端',1,0,'00:00-23:59',NOW(),'system','system'),
+  ('strategy_k8s_service_load_balancer_without_ingress','LoadBalancer Service 未分配入口地址','default_k8s_group','k8s_service_load_balancer_without_ingress__k8s','>=1','15m','medium','LoadBalancer Service 未分配入口地址',1,0,'00:00-23:59',NOW(),'system','system'),
+  ('strategy_k8s_pvc_pending','PVC 长时间未绑定','default_k8s_group','k8s_pvc_pending__k8s','>=1','15m','medium','PVC 长时间未绑定',1,0,'00:00-23:59',NOW(),'system','system'),
+  ('strategy_k8s_pvc_lost','PVC 丢失已绑定的存储卷','default_k8s_group','k8s_pvc_lost__k8s','>=1','0s','high','PVC 丢失已绑定的存储卷',1,0,'00:00-23:59',NOW(),'system','system'),
+  ('strategy_k8s_pvc_filesystem_available_percent','PVC 文件系统剩余空间不足','default_k8s_group','k8s_pvc_filesystem_available_percent__k8s','<15','10m','high','PVC 文件系统剩余空间不足',1,0,'00:00-23:59',NOW(),'system','system'),
+  ('strategy_k8s_pvc_filesystem_inodes_free_percent','PVC 文件系统剩余 inode 不足','default_k8s_group','k8s_pvc_filesystem_inodes_free_percent__k8s','<10','10m','high','PVC 文件系统剩余 inode 不足',1,0,'00:00-23:59',NOW(),'system','system');
+
+INSERT INTO alarm_strategy_metric(guid,alarm_strategy,metric,`condition`,`last`,crc_hash,create_time,update_time)
+SELECT concat('condition_',substring(guid,10)),guid,metric,`condition`,`last`,MD5(guid),NOW(),NOW()
+FROM alarm_strategy WHERE endpoint_group='default_k8s_group';
+#@v3.7.9.16-end@;

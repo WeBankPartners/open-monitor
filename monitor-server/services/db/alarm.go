@@ -22,10 +22,13 @@ import (
 
 func ListAlarmEndpoints(query *m.AlarmEndpointQuery) error {
 	var queryParams, countParams []interface{}
+	const podName = "COALESCE(NULLIF(pod_endpoint.name, ''), NULLIF(t1.name, ''), t1.guid)"
+	const displayName = "CASE WHEN t1.monitor_type IN ('pod','k8s') THEN " + podName + " ELSE t1.guid END"
 	whereSql := ""
 	if query.Search != "" {
-		whereSql += ` AND t1.guid LIKE ? `
-		countParams = append(countParams, "%"+query.Search+"%")
+		whereSql += " AND (t1.guid LIKE ? OR (t1.monitor_type IN ('pod','k8s') AND " + podName + " LIKE ?)) "
+		search := "%" + query.Search + "%"
+		countParams = append(countParams, search, search)
 	}
 	if query.Grp > 0 {
 		whereSql += " AND t2.grp_id=? "
@@ -37,26 +40,30 @@ func ListAlarmEndpoints(query *m.AlarmEndpointQuery) error {
 	if len(query.BasicType) > 0 {
 		whereSql += " AND t1.monitor_type in ('" + strings.Join(query.BasicType, "','") + "') "
 	}
+	fromSql := ` FROM endpoint_new t1
+		LEFT JOIN endpoint pod_endpoint ON t1.monitor_type='pod' AND t1.guid=pod_endpoint.guid
+		LEFT JOIN endpoint_group_rel t2 ON t1.guid=t2.endpoint
+		WHERE 1=1 ` + whereSql
 	querySql := `SELECT t5.* FROM (
-			SELECT t4.guid,GROUP_CONCAT(t4.endpoint_group) groups_ids,t4.type,t4.tags,t4.create_user,t4.update_user,t4.update_time FROM (
-			SELECT t1.guid,t2.endpoint_group,t1.monitor_type as type,t1.tags,t1.create_user,t1.update_user,t1.update_time FROM endpoint_new t1 
-			LEFT JOIN endpoint_group_rel t2 ON t1.guid=t2.endpoint 
-			WHERE 1=1 ` + whereSql + `
+			SELECT t4.guid,MAX(t4.display_name) display_name,GROUP_CONCAT(t4.endpoint_group) groups_ids,t4.type,t4.tags,t4.create_user,t4.update_user,t4.update_time FROM (
+			SELECT t1.guid,` + displayName + ` AS display_name,
+			t2.endpoint_group,t1.monitor_type as type,t1.tags,t1.create_user,t1.update_user,t1.update_time` + fromSql + `
 			) t4 GROUP BY t4.guid
 			) t5 ORDER BY t5.update_time DESC LIMIT ?,?`
 	countSql := `SELECT COUNT(1) num FROM (
-			SELECT t4.guid,GROUP_CONCAT(t4.endpoint_group) groups_ids,t4.type,t4.tags FROM (
-			SELECT t1.guid,t2.endpoint_group,t1.monitor_type as type,t1.tags FROM endpoint_new t1 
-			LEFT JOIN endpoint_group_rel t2 ON t1.guid=t2.endpoint
-			WHERE 1=1 ` + whereSql + `
-			) t4 GROUP BY t4.guid
+			SELECT t1.guid` + fromSql + ` GROUP BY t1.guid
 			) t5`
 	var result []*m.AlarmEndpointObj
 	var count []int
 	queryParams = append(queryParams, countParams...)
 	queryParams = append(queryParams, (query.Page-1)*query.Size, query.Size)
 	err := x.SQL(querySql, queryParams...).Find(&result)
-	err = x.SQL(countSql, countParams...).Find(&count)
+	if err != nil {
+		return err
+	}
+	if err = x.SQL(countSql, countParams...).Find(&count); err != nil {
+		return err
+	}
 	if len(result) > 0 {
 		var groupTableData []*m.EndpointGroupTable
 		x.SQL("select * from endpoint_group").Find(&groupTableData)

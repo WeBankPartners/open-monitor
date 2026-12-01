@@ -244,6 +244,20 @@ func TestKubernetesLogLifecycleMySQL(t *testing.T) {
 		}
 	}
 
+	for _, search := range []string{"orders-0", discovered} {
+		query := models.AlarmEndpointQuery{Search: search, Page: 1, Size: 10, BasicType: []string{"pod"}}
+		if err := ListAlarmEndpoints(&query); err != nil || query.ResultNum != 1 || len(query.Result) != 1 ||
+			query.Result[0].Guid != discovered || query.Result[0].DisplayName != "orders-0" {
+			t.Fatalf("Pod object list for %s: %+v, %v", search, query, err)
+		}
+	}
+	for _, agentOnly := range []bool{false, true} {
+		options, err := ListServiceGroupEndpoint(group, "pod", agentOnly)
+		if err != nil || len(options) != 1 || options[0].Guid != discovered || options[0].DisplayName != "orders-0" {
+			t.Fatalf("Pod log options (agentOnly=%v): %v, %v", agentOnly, options, err)
+		}
+	}
+
 	assertAssociation := func(groupID string, managed bool) {
 		t.Helper()
 		options, err := GetOrgEndpoint(groupID)
@@ -256,6 +270,35 @@ func TestKubernetesLogLifecycleMySQL(t *testing.T) {
 		}
 	}
 	assertAssociation(group, true)
+	for i := 0; i < 2; i++ {
+		if err := syncKubernetesPodDefaultGroup(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assertPodGroup := func(endpoint string, expected int) {
+		t.Helper()
+		var current, legacy int
+		_, err := x.SQL("select count(*) from endpoint_group_rel where endpoint=? and endpoint_group=?", endpoint, kubernetesPodGroup).Get(&current)
+		if err != nil || current != expected {
+			t.Fatalf("Pod default group membership for %s: %d, %v", endpoint, current, err)
+		}
+		_, err = x.SQL(`select count(*) from grp_endpoint r join endpoint e on e.id=r.endpoint_id
+			join grp g on g.id=r.grp_id where e.guid=? and g.name=?`, endpoint, kubernetesPodGroup).Get(&legacy)
+		if err != nil || legacy != expected {
+			t.Fatalf("Pod legacy default group membership for %s: %d, %v", endpoint, legacy, err)
+		}
+	}
+	assertPodGroup(discovered, 1)
+	mu.Lock()
+	pods[0].Status.ContainerStatuses[0].Ready = false
+	mu.Unlock()
+	syncPods()
+	assertPodGroup(discovered, 1)
+	assertAssociation(group, true)
+	mu.Lock()
+	pods[0].Status.ContainerStatuses[0].Ready = true
+	mu.Unlock()
+	syncPods()
 	if err := UpdateOrgEndpoint(models.UpdateOrgPanelEndpointParam{Guid: group}, "test"); err != nil {
 		t.Fatal(err)
 	}
@@ -309,6 +352,11 @@ func TestKubernetesLogLifecycleMySQL(t *testing.T) {
 	mu.Unlock()
 	syncPods()
 	assertPods("new-uid")
+	assertPodGroup(discovered, 0)
+	var obsolete models.EndpointNewTable
+	if found, err := x.Where("guid=?", discovered).Get(&obsolete); err != nil || found {
+		t.Fatalf("Pod that disappeared after a complete list is still registered: %v, %v", found, err)
+	}
 	if options, err := GetOrgEndpoint(manualGroup); err != nil || len(options) != 0 {
 		t.Fatalf("replaced Pod still appears in the manual organization: %v, %v", options, err)
 	}
@@ -344,6 +392,7 @@ func TestKubernetesLogLifecycleMySQL(t *testing.T) {
 	if err := reconcileKubernetesPods(); err != nil {
 		t.Fatal(err)
 	}
+	assertPodGroup(discovered, 1)
 	var rawEndpoint models.EndpointNewTable
 	if found, err := x.Where("guid=?", discovered).Get(&rawEndpoint); err != nil || !found {
 		t.Fatalf("cluster-wide discovery with no matching policy: %+v, %v", rawEndpoint, err)

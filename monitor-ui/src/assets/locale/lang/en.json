@@ -588,6 +588,8 @@
   "m_select_valid_time_range": "Please Select Valid Time Range",
   "m_cluster": "Cluster",
   "m_pod_name": "Pod Name",
+  "m_kube_state_metrics_url": "kube-state-metrics URL",
+  "m_kube_state_metrics_url_placeholder": "Optional, e.g. http://10.4.20.3:31980/metrics",
   "m_template_filter": "Template Filter",
   "m_custom_scrape": "Custom Scrape",
   "m_custom_scrape_yaml": "Prometheus YAML",

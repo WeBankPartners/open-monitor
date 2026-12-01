@@ -86,6 +86,16 @@ func GetEndpoint(c *gin.Context) {
 			}
 		}
 	}
+	if endpointObj.MonitorType == "k8s" {
+		cluster, err := db.GetKubernetesClusterByEndpoint(endpointObj.Guid)
+		if err != nil {
+			middleware.ReturnHandleError(c, err.Error(), err)
+			return
+		}
+		result.KubernetesCluster = cluster.ClusterName
+		result.Url = cluster.KubeStateMetricsURL
+		result.Managed = true
+	}
 	middleware.ReturnSuccessData(c, result)
 }
 
@@ -116,6 +126,10 @@ func UpdateEndpoint(c *gin.Context) {
 	}
 	if endpointObj.MonitorType == "pod" && db.IsKubernetesLogEndpointGUID(endpointObj.Guid) {
 		err = fmt.Errorf("automatically discovered Kubernetes endpoints are managed by Kubernetes")
+		return
+	}
+	if endpointObj.MonitorType == "k8s" || param.Type == "k8s" {
+		err = fmt.Errorf("Kubernetes cluster endpoints are managed through cluster configuration")
 		return
 	}
 	var newEndpoint models.EndpointNewTable

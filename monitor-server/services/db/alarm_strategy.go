@@ -556,6 +556,10 @@ func SyncPrometheusRuleFile(endpointGroup string, withoutReloadConfig bool) erro
 		log.Error(nil, log.LOGGER_APP, "SyncPrometheusRuleFile - query endpoint failed", zap.String("endpointGroup", endpointGroup), zap.Error(err))
 		return err
 	}
+	if endpointGroupObj.MonitorType == "k8s" && len(endpointList) == 0 {
+		prom.SyncLocalRuleConfig(models.RuleLocalConfigJob{WithoutReloadConfig: withoutReloadConfig, EndpointGroup: endpointGroup, Name: ruleFileName})
+		return nil
+	}
 	// 获取strategy
 	strategyList, monitorEngineStrategyList, getStrategyErr := getAlarmStrategyWithExprNew(endpointGroup)
 	if getStrategyErr != nil {
@@ -791,7 +795,14 @@ func buildRuleFileContentNew(ruleFileName, guidExpr, addressExpr, ipExpr, podExp
 		tmpRfu.Labels = make(map[string]string)
 		tmpRfu.Labels["strategy_guid"] = strategy.Guid
 		tmpRfu.Labels["condition_crc"] = strategy.ConditionCrc
-		tmpRfu.Annotations = models.RFAnnotation{Summary: fmt.Sprintf("{{$labels.instance}}__%s__%s__{{$value}}", strategy.Priority, strategy.Metric), Description: strategy.Content}
+		identity, description := "{{$labels.instance}}", strategy.Content
+		if strategy.MetricType == "k8s" {
+			identity = "{{$labels.e_guid}}"
+			description += `{{with $labels.namespace}} namespace={{.}}{{end}}{{with $labels.pod}} pod={{.}}{{end}}{{with $labels.container}} container={{.}}{{end}}` +
+				`{{with $labels.deployment}} deployment={{.}}{{end}}{{with $labels.statefulset}} statefulset={{.}}{{end}}{{with $labels.daemonset}} daemonset={{.}}{{end}}` +
+				`{{with $labels.node}} node={{.}}{{end}}{{with $labels.condition}} condition={{.}}{{end}}{{with $labels.service}} service={{.}}{{end}}{{with $labels.persistentvolumeclaim}} pvc={{.}}{{end}}`
+		}
+		tmpRfu.Annotations = models.RFAnnotation{Summary: fmt.Sprintf("%s__%s__%s__{{$value}}", identity, strategy.Priority, strategy.Metric), Description: description}
 		result.Rules = append(result.Rules, &tmpRfu)
 	}
 	return result

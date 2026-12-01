@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"io/ioutil"
 	"net/http"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -34,6 +36,10 @@ func ListKubernetesCluster(clusterName string) (result []*m.KubernetesClusterTab
 }
 
 func AddKubernetesCluster(param m.KubernetesClusterParam) error {
+	metricsURL, err := normalizeKubeStateMetricsURL(param.KubeStateMetricsURL)
+	if err != nil {
+		return err
+	}
 	plainToken, err := getPlainTokenForVerify(param)
 	if err != nil {
 		return err
@@ -45,8 +51,8 @@ func AddKubernetesCluster(param m.KubernetesClusterParam) error {
 	if err != nil {
 		return err
 	}
-	_, err = x.Exec("insert into kubernetes_cluster(cluster_name,api_server,token,create_at,guid) value (?,?,?,?,?)",
-		param.ClusterName, fmt.Sprintf("%s:%s", param.Ip, param.Port), encryptToken, time.Now().Format(m.DatetimeFormat), clusterGuid)
+	_, err = x.Exec("insert into kubernetes_cluster(cluster_name,api_server,token,create_at,guid,kube_state_metrics_url) value (?,?,?,?,?,coalesce(?,''))",
+		param.ClusterName, fmt.Sprintf("%s:%s", param.Ip, param.Port), encryptToken, time.Now().Format(m.DatetimeFormat), clusterGuid, metricsURL)
 	if err != nil {
 		err = fmt.Errorf("Insert into db fail,%s ", err.Error())
 		return err
@@ -69,6 +75,10 @@ func UpdateKubernetesCluster(param m.KubernetesClusterParam) error {
 	}
 	if !has {
 		return fmt.Errorf("kubernetes cluster id:%d not found", param.Id)
+	}
+	metricsURL, err := normalizeKubeStateMetricsURL(param.KubeStateMetricsURL)
+	if err != nil {
+		return err
 	}
 	needVerify := false
 	verifyToken := strings.TrimSpace(param.Token)
@@ -138,8 +148,8 @@ func UpdateKubernetesCluster(param m.KubernetesClusterParam) error {
 		// 没有传 token，仅在原 guid 为空的情况下允许写入新 guid
 		clusterGuid = strings.TrimSpace(param.Guid)
 	}
-	_, err = x.Exec("update kubernetes_cluster set cluster_name=?,api_server=?,token=?,guid=? where id=?",
-		param.ClusterName, fmt.Sprintf("%s:%s", param.Ip, param.Port), encryptToken, clusterGuid, param.Id)
+	_, err = x.Exec("update kubernetes_cluster set cluster_name=?,api_server=?,token=?,guid=?,kube_state_metrics_url=coalesce(?,kube_state_metrics_url) where id=?",
+		param.ClusterName, fmt.Sprintf("%s:%s", param.Ip, param.Port), encryptToken, clusterGuid, metricsURL, param.Id)
 	if err != nil {
 		err = fmt.Errorf("Update db table fail,%s ", err.Error())
 		return err
@@ -153,7 +163,10 @@ func UpdateKubernetesCluster(param m.KubernetesClusterParam) error {
 
 func DeleteKubernetesCluster(id int, clusterName string) error {
 	if id <= 0 {
-		kubernetesTables, _ := ListKubernetesCluster(clusterName)
+		kubernetesTables, err := ListKubernetesCluster(clusterName)
+		if err != nil {
+			return err
+		}
 		if len(kubernetesTables) == 0 {
 			log.Warn(nil, log.LOGGER_APP, "Delete kubernetes cluster break,can not find fetch data", zap.String("cluster_name", clusterName))
 			return nil
@@ -175,14 +188,13 @@ func DeleteKubernetesCluster(id int, clusterName string) error {
 	if activeLogPolicies > 0 {
 		return fmt.Errorf("disable active Kubernetes log policies before removing the cluster")
 	}
-	_, err = x.Exec("delete from kubernetes_cluster where id=?", id)
-	if err != nil {
-		err = fmt.Errorf("Delete db data fail,%s ", err.Error())
-		return err
+	if err = Transaction([]*Action{
+		{Sql: "delete from kubernetes_endpoint_rel where kubernete_id=?", Param: []interface{}{id}},
+		{Sql: "delete from kubernetes_cluster where id=?", Param: []interface{}{id}},
+	}); err != nil {
+		return fmt.Errorf("delete Kubernetes cluster: %w", err)
 	}
-	x.Exec("delete from kubernetes_endpoint_rel where kubernete_id=?", id)
-	SyncKubernetesConfig()
-	return err
+	return SyncKubernetesConfig()
 }
 
 func DeleteKubernetesEndpointRelByEndpointId(endpointGuid string) error {
@@ -209,75 +221,109 @@ func SyncKubernetesConfig() error {
 	prometheusConfigMutex.Lock()
 	defer prometheusConfigMutex.Unlock()
 	var kubernetesTables []*m.KubernetesClusterTable
-	err := x.SQL("select * from kubernetes_cluster").Find(&kubernetesTables)
-	if len(kubernetesTables) == 0 {
-		if err == nil {
-			x.Exec("delete from kubernetes_endpoint_rel")
-		}
-		return fmt.Errorf("kubernetes config empty")
-	}
-	promBytes, err := ioutil.ReadFile("/app/monitor/prometheus/prometheus.yml")
-	if err != nil {
-		err = fmt.Errorf("Read prometheus tpl file fail,%s ", err.Error())
+	if err := x.SQL("select * from kubernetes_cluster order by id").Find(&kubernetesTables); err != nil {
 		return err
 	}
-	backupConfigName, backupErr := backupPrometheusConfig()
-	if backupErr != nil {
-		return backupErr
+	if err := syncKubernetesClusterEndpoints(kubernetesTables); err != nil {
+		return fmt.Errorf("sync Kubernetes cluster endpoints: %w", err)
 	}
-	cleanTokenOutput, err := exec.Command("/bin/sh", "-c", "rm -f /app/monitor/prometheus/token/*").Output()
+	if err := writeKubernetesStateMetricsTargets(m.Config().Prometheus.SdConfigPath, kubernetesTables); err != nil {
+		return fmt.Errorf("sync kube-state-metrics targets: %w", err)
+	}
+	const promConfigFile = "/app/monitor/prometheus/prometheus.yml"
+	promBytes, err := os.ReadFile(promConfigFile)
 	if err != nil {
-		err = fmt.Errorf("Clean token fail,output:%s,err:%s ", string(cleanTokenOutput), err.Error())
-		return err
+		return fmt.Errorf("read Prometheus config: %w", err)
 	}
-	for _, v := range kubernetesTables {
-		plainToken, tokenErr := decryptKubernetesToken(v)
-		if tokenErr != nil {
-			err = tokenErr
-			break
-		}
-		err = ioutil.WriteFile(fmt.Sprintf("/app/monitor/prometheus/token/%s", v.ClusterName), []byte(plainToken), 0644)
+	var template []byte
+	if len(kubernetesTables) > 0 {
+		template, err = os.ReadFile("/app/monitor/prometheus/kubernetes_prometheus.tpl")
 		if err != nil {
-			err = fmt.Errorf("Write cluster %s token file fail,%s ", v.ClusterName, err.Error())
-			break
+			return fmt.Errorf("read Kubernetes Prometheus template: %w", err)
 		}
 	}
+	promString, err := renderKubernetesPrometheusConfig(string(promBytes), string(template), m.Config().Prometheus.SdConfigPath, kubernetesTables)
 	if err != nil {
 		return err
 	}
-	promString := string(promBytes)
-	startIndex := strings.Index(promString, "#Kubernetes_start")
-	endIndex := strings.Index(promString, "#Kubernetes_end")
-	tplBytes, err := ioutil.ReadFile("/app/monitor/prometheus/kubernetes_prometheus.tpl")
+	tokenChanged, err := syncKubernetesTokenFiles(kubernetesTables)
 	if err != nil {
-		err = fmt.Errorf("Read kubernetes prometheus config template file fail,%s ", err.Error())
 		return err
 	}
-	kubernetesConfigString := kubernetesLogScrapeConfig()
-	tplString := string(tplBytes)
-	for _, kube := range kubernetesTables {
-		tmpKPConfig := tplString + "\n"
-		tmpIpSplit := strings.Split(kube.ApiServer, ":")
-		tmpKPConfig = strings.ReplaceAll(tmpKPConfig, "{{cluster_name}}", kube.ClusterName)
-		tmpKPConfig = strings.ReplaceAll(tmpKPConfig, "{{api_server_ip}}", tmpIpSplit[0])
-		tmpKPConfig = strings.ReplaceAll(tmpKPConfig, "{{api_server_port}}", tmpIpSplit[1])
-		kubernetesConfigString += tmpKPConfig + "\n"
+	configChanged := promString != string(promBytes)
+	if configChanged {
+		if err = os.WriteFile(promConfigFile, []byte(promString), 0644); err != nil {
+			_ = os.WriteFile(promConfigFile, promBytes, 0644)
+			return fmt.Errorf("write Kubernetes Prometheus config: %w", err)
+		}
 	}
-	promString = promString[:startIndex+17] + "\n" + kubernetesConfigString + promString[endIndex:]
-	err = ioutil.WriteFile("/app/monitor/prometheus/prometheus.yml", []byte(promString), 0644)
-	if err != nil {
-		err = fmt.Errorf("Write kubenetes config to prometheus fail,%s ", err.Error())
-		recoverPrometheusConfig(backupConfigName)
-		return err
-	}
-	err = prom.ReloadConfig()
-	if err != nil {
-		err = fmt.Errorf("Reload prometheus config fail,%s ", err.Error())
-		recoverPrometheusConfig(backupConfigName)
-		prom.ReloadConfig()
-		return err
+	if configChanged || tokenChanged {
+		return prom.ReloadConfig()
 	}
 	return nil
+}
+
+func renderKubernetesPrometheusConfig(config, template, sdDir string, clusters []*m.KubernetesClusterTable) (string, error) {
+	const startMarker, endMarker = "#Kubernetes_start", "#Kubernetes_end"
+	start := strings.Index(config, startMarker)
+	end := strings.Index(config, endMarker)
+	if start < 0 || end < start+len(startMarker) {
+		return "", fmt.Errorf("Kubernetes section is missing from Prometheus config")
+	}
+	var jobs strings.Builder
+	jobs.WriteString(kubernetesLogScrapeConfig(sdDir))
+	jobs.WriteString(kubernetesStateMetricsScrapeConfig(sdDir))
+	for _, cluster := range clusters {
+		host, port, found := strings.Cut(cluster.ApiServer, ":")
+		if !found {
+			return "", fmt.Errorf("invalid API server for cluster %s", cluster.ClusterName)
+		}
+		jobs.WriteString(strings.NewReplacer(
+			"{{cluster_name}}", cluster.ClusterName,
+			"{{api_server_ip}}", host,
+			"{{api_server_port}}", port,
+			"{{cluster_endpoint_guid}}", kubernetesClusterEndpointGUID(cluster.Id),
+		).Replace(template))
+		jobs.WriteString("\n\n")
+	}
+	return config[:start+len(startMarker)] + "\n" + jobs.String() + config[end:], nil
+}
+
+func syncKubernetesTokenFiles(clusters []*m.KubernetesClusterTable) (bool, error) {
+	const tokenDir = "/app/monitor/prometheus/token"
+	if err := os.MkdirAll(tokenDir, 0755); err != nil {
+		return false, err
+	}
+	active := make(map[string]bool, len(clusters))
+	changed := false
+	for _, cluster := range clusters {
+		token, err := decryptKubernetesToken(cluster)
+		if err != nil {
+			return false, err
+		}
+		active[cluster.ClusterName] = true
+		path := filepath.Join(tokenDir, cluster.ClusterName)
+		if previous, err := os.ReadFile(path); err == nil && string(previous) == token {
+			continue
+		}
+		if err := os.WriteFile(path, []byte(token), 0644); err != nil {
+			return false, fmt.Errorf("write token for cluster %s: %w", cluster.ClusterName, err)
+		}
+		changed = true
+	}
+	files, err := os.ReadDir(tokenDir)
+	if err != nil {
+		return false, err
+	}
+	for _, file := range files {
+		if !file.IsDir() && !active[file.Name()] && !strings.HasPrefix(file.Name(), ".") {
+			if err := os.Remove(filepath.Join(tokenDir, file.Name())); err != nil {
+				return false, err
+			}
+			changed = true
+		}
+	}
+	return changed, nil
 }
 
 func backupPrometheusConfig() (name string, err error) {

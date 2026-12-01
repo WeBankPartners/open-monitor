@@ -31,6 +31,7 @@ const (
 	kubernetesLogTargetFile = "kubernetes_log.json"
 	kubernetesLogPodPrefix  = "k8slog_"
 	kubernetesLogPodSuffix  = "_pod"
+	kubernetesPodGroup      = "default_pod_group"
 )
 
 // IsKubernetesLogEndpointGUID also recognizes IDs from Pods that have already been removed.
@@ -273,7 +274,32 @@ func reconcileKubernetesPods() error {
 			}
 		}
 	}
+	if err := syncKubernetesPodDefaultGroup(); err != nil {
+		failures = append(failures, fmt.Errorf("sync %s: %w", kubernetesPodGroup, err))
+	}
 	return kubernetesLogErrors(failures)
+}
+
+func syncKubernetesPodDefaultGroup() error {
+	// The inventory includes existing Pods, so upgrades backfill group membership.
+	// Mark membership changes for the existing Prometheus rule synchronization.
+	missing := `select p.endpoint_guid from kubernetes_log_pod p
+		where not exists (select 1 from endpoint_group_rel r where r.endpoint=p.endpoint_guid and r.endpoint_group=?)`
+	return Transaction([]*Action{
+		{Sql: `update endpoint_group set update_time=? where guid=? and monitor_type='pod'
+			and exists (` + missing + ")",
+			Param: []interface{}{time.Now().Format(models.DatetimeFormat), kubernetesPodGroup, kubernetesPodGroup}},
+		{Sql: `insert into endpoint_group_rel(guid,endpoint,endpoint_group)
+			select concat('k8spod_',md5(p.endpoint_guid)),p.endpoint_guid,g.guid
+			from (` + missing + `) p join endpoint_group g on g.guid=? and g.monitor_type='pod'
+			on duplicate key update guid=endpoint_group_rel.guid`,
+			Param: []interface{}{kubernetesPodGroup, kubernetesPodGroup}},
+		{Sql: `insert into grp_endpoint(grp_id,endpoint_id)
+			select g.id,e.id from kubernetes_log_pod p join endpoint e on e.guid=p.endpoint_guid
+			join grp g on g.name=? and g.endpoint_type='pod'
+			where not exists (select 1 from grp_endpoint r where r.grp_id=g.id and r.endpoint_id=e.id)
+			on duplicate key update endpoint_id=grp_endpoint.endpoint_id`, Param: []interface{}{kubernetesPodGroup}},
+	})
 }
 
 func fetchKubernetesPods(cluster models.KubernetesClusterTable, namespace string) ([]kubernetesPod, error) {
@@ -553,6 +579,11 @@ func deleteKubernetesLogPod(endpointID string) error {
 	return Transaction([]*Action{
 		{Sql: "delete from log_metric_endpoint_rel where source_endpoint=?", Param: []interface{}{endpointID}},
 		{Sql: "delete from endpoint_service_rel where endpoint=?", Param: []interface{}{endpointID}},
+		{Sql: `update endpoint_group set update_time=? where guid in
+			(select endpoint_group from endpoint_group_rel where endpoint=?)`,
+			Param: []interface{}{time.Now().Format(models.DatetimeFormat), endpointID}},
+		{Sql: "delete from endpoint_group_rel where endpoint=?", Param: []interface{}{endpointID}},
+		{Sql: "delete from grp_endpoint where endpoint_id in (select id from endpoint where guid=?)", Param: []interface{}{endpointID}},
 		{Sql: "delete from endpoint_new where guid=?", Param: []interface{}{endpointID}},
 		{Sql: "delete from endpoint where guid=?", Param: []interface{}{endpointID}},
 		{Sql: "delete from kubernetes_log_pod where endpoint_guid=?", Param: []interface{}{endpointID}},
@@ -602,9 +633,9 @@ func kubernetesLogJobs(bindings []kubernetesLogBinding, endpointID string) ([]*m
 	return jobs, nil
 }
 
-func kubernetesLogScrapeConfig() string {
+func kubernetesLogScrapeConfig(dir string) string {
 	return fmt.Sprintf("  - job_name: '%s'\n    file_sd_configs:\n      - files: [%q]\n\n",
-		kubernetesLogJob, filepath.Join(models.Config().Prometheus.SdConfigPath, kubernetesLogTargetFile))
+		kubernetesLogJob, filepath.Join(dir, kubernetesLogTargetFile))
 }
 
 func writeKubernetesLogTargets() error {
@@ -626,18 +657,22 @@ func writeKubernetesLogTargets() error {
 }
 
 func writeKubernetesLogTargetFile(dir string, targets []models.FileSdObj) error {
+	return writePrometheusTargetFile(dir, kubernetesLogTargetFile, targets)
+}
+
+func writePrometheusTargetFile(dir, name string, targets []models.FileSdObj) error {
 	content, err := json.Marshal(targets)
 	if err != nil {
 		return err
 	}
-	filename := filepath.Join(dir, kubernetesLogTargetFile)
+	filename := filepath.Join(dir, name)
 	if previous, readErr := os.ReadFile(filename); readErr == nil && bytes.Equal(previous, content) {
 		return nil
 	}
 	if err = os.MkdirAll(dir, 0755); err != nil {
 		return err
 	}
-	file, err := os.CreateTemp(dir, ".kubernetes-log-*")
+	file, err := os.CreateTemp(dir, "."+name+"-*")
 	if err != nil {
 		return err
 	}

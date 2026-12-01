@@ -24,6 +24,10 @@
                 {{cluster.api_server}}
               </div>
             </li>
+            <li v-if="cluster.kube_state_metrics_url" style="margin:8px;list-style:none;overflow-wrap:anywhere;">
+              <div>{{ $t('m_kube_state_metrics_url') }}</div>
+              <div>{{ cluster.kube_state_metrics_url }}</div>
+            </li>
           </ul>
         </Card>
       </template>
@@ -213,13 +217,22 @@ export default {
             disabled: false,
             type: 'textarea',
             hide: 'edit'
+          },
+          {
+            label: 'm_kube_state_metrics_url',
+            value: 'kube_state_metrics_url',
+            placeholder: 'm_kube_state_metrics_url_placeholder',
+            v_validate: '',
+            disabled: false,
+            type: 'text'
           }
         ],
         addRow: {
           cluster_name: null,
           ip: null,
           port: null,
-          token: null
+          token: null,
+          kube_state_metrics_url: ''
         }
       },
       modelItemConfig: {
@@ -297,6 +310,13 @@ export default {
   methods: {
     addCluster() {
       this.modelConfig.isAdd = true
+      this.modelConfig.addRow = {
+        cluster_name: null,
+        ip: null,
+        port: null,
+        token: null,
+        kube_state_metrics_url: ''
+      }
       this.$root.JQ('#cluster_Modal').modal('show')
     },
     addPost() {
@@ -347,7 +367,8 @@ export default {
       this.modelConfig.addRow.cluster_name = cluster.cluster_name
       this.modelConfig.addRow.ip = cluster.api_server.split(':')[0]
       this.modelConfig.addRow.port = cluster.api_server.split(':')[1]
-      this.modelConfig.addRow.token = cluster.token
+      this.modelConfig.addRow.token = ''
+      this.modelConfig.addRow.kube_state_metrics_url = cluster.kube_state_metrics_url || ''
       this.$root.JQ('#cluster_Modal').modal('show')
     },
     editPost() {

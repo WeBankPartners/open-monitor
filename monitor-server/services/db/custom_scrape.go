@@ -37,6 +37,7 @@ var (
 		"db_monitor_exporter":        true,
 		"metric_comparison_exporter": true,
 		kubernetesLogJob:             true,
+		kubernetesStateMetricsJob:    true,
 	}
 	customScrapeReservedJobPrefixes = []string{"sd_file_", "k8s-kubelet-", "k8s-cadvisor-"}
 	customScrapeGlobLine            = regexp.MustCompile(`(?m)^(\s*-\s+)/app/monitor/prometheus/custom_scrape/\*\.yml\s*$`)
