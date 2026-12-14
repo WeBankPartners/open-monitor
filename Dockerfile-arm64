@@ -51,5 +51,6 @@ COPY monitor-server/conf/menu-api-map.json $MONITOR_HOME/conf/
 
 
 WORKDIR $BASE_HOME
+RUN /bin/sh -n start.sh
 
 ENTRYPOINT ["/bin/sh", "start.sh"]

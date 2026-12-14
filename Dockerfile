@@ -82,6 +82,7 @@ RUN chown -R app:apps $MONITOR_HOME $AGENT_MANAGER_TMP $PING_EXPORTER \
     ([ -d "$BASE_HOME/consul" ] && chown -R app:apps $BASE_HOME/consul || true)
 
 WORKDIR $BASE_HOME
+RUN /bin/sh -n start.sh
 
 # 容器以 app 用户启动，start.sh 中使用 sudo 提权执行需要 root 权限的操作
 USER app
