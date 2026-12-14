@@ -6,7 +6,7 @@ export default function ajax(options) {
     method: options.method,
     baseURL: baseURL_config,
     url: options.url,
-    timeout: 30000,
+    timeout: options.timeout || 30000,
     params: options.params,
     // params: options.params || '',
     headers: {

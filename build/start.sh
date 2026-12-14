@@ -244,7 +244,11 @@ if [ -x /app/monitor/prometheus/promtool ]; then
     fi
   fi
 fi
-cd /app/monitor/prometheus && ensure_log_file logs/prometheus.log && GODEBUG=netdns=go nohup ./prometheus --config.file=prometheus.yml --web.enable-lifecycle --storage.tsdb.retention.time=${archive_day} > logs/prometheus.log 2>&1 &
+prometheus_admin_args=()
+if [ "$MONITOR_BUSINESS_CONFIG_CODE_CLEANUP_ENABLE" = "true" ]; then
+  prometheus_admin_args=(--web.listen-address=127.0.0.1:9090 --web.enable-admin-api)
+fi
+cd /app/monitor/prometheus && ensure_log_file logs/prometheus.log && GODEBUG=netdns=go nohup ./prometheus --config.file=prometheus.yml --web.enable-lifecycle --storage.tsdb.retention.time="${archive_day}" "${prometheus_admin_args[@]}" > logs/prometheus.log 2>&1 &
 cd ../ping_exporter/
 sudo chown app:apps . 2>/dev/null || true
 sudo mkdir -p logs && sudo chown app:apps logs

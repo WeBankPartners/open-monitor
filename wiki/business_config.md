@@ -76,3 +76,11 @@ app_request_status_num{agg=”count”,resCode=”404”}   1
 ![business_config_03](images/business_config_03.png)
 配置好后可以在对象视图界面看到所采集上来的指标，在最后的Business那一列  
 ![business_config_04](images/business_config_04.png)
+
+## 三、查看和清理 Code 标签
+
+在「指标 → 业务配置 → 层级对象」的配置操作列打开「查看 Code 标签」。弹框按当前配置的层级对象、日志路径和指标 `key` 显示最近 8 天在 Prometheus 有样本的 `code`。`*_req_count` 指标同时显示自动禁用巡检对同名指标跨层级对象的去重计数和阈值。
+
+选择 3 天或 7 天后，只有该时段内完全没有样本的 `code` 才会标记为过期。清理会重新核对预览结果，并删除当前指标下这些 `code` 在截止时间前的本地 Prometheus 样本。Prometheus 在后续压缩时回收磁盘空间。零值补报也算有样本，仍在上报的 `code` 需要检查采集规则。
+
+预览默认可用。将 `MONITOR_BUSINESS_CONFIG_CODE_CLEANUP_ENABLE` 设为 `true` 并重启 Monitor 后，内置 Prometheus 会在 `127.0.0.1:9090` 启用管理接口，清理可通过 Monitor 操作。依赖从容器外直连内置 Prometheus 的部署在开启后需要改用其他访问方式。

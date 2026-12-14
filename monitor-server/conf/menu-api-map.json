@@ -998,6 +998,16 @@
         "method": "put"
       },
       {
+        "key": "businessLogCodeLabels",
+        "url": "/monitor/api/v2/service/log_metric/code_labels",
+        "method": "get"
+      },
+      {
+        "key": "businessLogCodeLabels",
+        "url": "/monitor/api/v2/service/log_metric/code_labels",
+        "method": "post"
+      },
+      {
         "key": "saveTargetDbById",
         "url": "/monitor/api/v2/service/db_metric/${id}",
         "method": "delete"

@@ -299,6 +299,8 @@ func init() {
 		&handlerFuncObj{Url: "/service/log_metric/log_metric_group", Method: http.MethodPost, HandlerFunc: service.CreateLogMetricGroup, ApiCode: "service_log_metric_log_metric_group_create"},
 		&handlerFuncObj{Url: "/service/log_metric/log_metric_group", Method: http.MethodPut, HandlerFunc: service.UpdateLogMetricGroup, ApiCode: "service_log_metric_log_metric_group_update"},
 		&handlerFuncObj{Url: "/service/log_metric/log_metric_group/status", Method: http.MethodPut, HandlerFunc: service.UpdateLogMetricGroupStatus, ApiCode: "service_log_metric_log_metric_group_update_status"},
+		&handlerFuncObj{Url: "/service/log_metric/code_labels", Method: http.MethodGet, HandlerFunc: service.GetLogMetricCodeLabels, ApiCode: "service_log_metric_code_labels_preview"},
+		&handlerFuncObj{Url: "/service/log_metric/code_labels", Method: http.MethodPost, HandlerFunc: service.DeleteExpiredLogMetricCodeLabels, ApiCode: "service_log_metric_code_labels_cleanup"},
 		&handlerFuncObj{Url: "/service/log_metric/log_metric_group/:logMetricGroupGuid", Method: http.MethodDelete, HandlerFunc: service.DeleteLogMetricGroup, ApiCode: "service_log_metric_log_metric_group_delete_by_log_metric_group_guid"},
 		&handlerFuncObj{Url: "/service/log_metric/custom/log_metric_group/:logMetricGroupGuid", Method: http.MethodGet, HandlerFunc: service.GetLogMetricCustomGroup, ApiCode: "service_log_metric_custom_log_metric_group_get_by_log_metric_group_guid"},
 		&handlerFuncObj{Url: "/service/log_metric/custom/log_metric_group", Method: http.MethodPost, HandlerFunc: service.CreateLogMetricCustomGroup, ApiCode: "service_log_metric_custom_log_metric_group_create"},

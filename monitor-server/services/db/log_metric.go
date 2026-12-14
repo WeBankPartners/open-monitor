@@ -2623,10 +2623,10 @@ func convertLogMetricConfigTable2Dto(config *models.LogMetricConfigTable) (dto *
 	return
 }
 
-func GetLogMetricMonitorServiceGroups() []string {
+func GetLogMetricMonitorServiceGroups() ([]string, error) {
 	var serviceGroups []string
-	x.SQL("select distinct service_group from log_metric_monitor").Find(&serviceGroups)
-	return serviceGroups
+	err := x.SQL("select distinct service_group from log_metric_monitor").Find(&serviceGroups)
+	return serviceGroups, err
 }
 
 func GetLogMetricGroupDto(logMetricGroup string) (dto *models.LogMetricGroupWarnDto, err error) {

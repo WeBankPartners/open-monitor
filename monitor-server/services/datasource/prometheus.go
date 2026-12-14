@@ -627,6 +627,10 @@ func getPromQlMainExpr(input string) (output string) {
 
 // QueryPrometheusRange start/end/step second value
 func QueryPrometheusRange(promQL string, start, end, step int64) (result *m.PrometheusData, err error) {
+	return QueryPrometheusRangeContext(context.Background(), promQL, start, end, step)
+}
+
+func QueryPrometheusRangeContext(ctx context.Context, promQL string, start, end, step int64) (result *m.PrometheusData, err error) {
 	requestUrl, urlParseErr := url.Parse(fmt.Sprintf("http://%s/api/v1/query_range", promDS.Host))
 	if urlParseErr != nil {
 		return result, fmt.Errorf("Url parse fail,%s ", urlParseErr.Error())
@@ -643,7 +647,7 @@ func QueryPrometheusRange(promQL string, start, end, step int64) (result *m.Prom
 	if getClientErr != nil {
 		return result, fmt.Errorf("Get httpClient fail,%s ", getClientErr.Error())
 	}
-	res, reqErr := ctxhttp.Do(context.Background(), httpClient, req)
+	res, reqErr := ctxhttp.Do(ctx, httpClient, req)
 	if reqErr != nil {
 		return result, fmt.Errorf("http do request fail,%s ", reqErr.Error())
 	}

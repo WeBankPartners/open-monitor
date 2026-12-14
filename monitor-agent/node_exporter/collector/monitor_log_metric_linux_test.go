@@ -52,3 +52,28 @@ func TestLogMetricConfigReportsInvalidPayloadAndCacheFailure(t *testing.T) {
 		t.Fatalf("cached configuration: %s, %v", content, err)
 	}
 }
+
+func TestLogMetricDisabledGroupStopsExportingCachedCodes(t *testing.T) {
+	previous := logMetricMonitorMetrics
+	t.Cleanup(func() { logMetricMonitorMetrics = previous })
+	metric := &logMetricNeObj{Metric: "orders_req_count", AggType: "avg", LogParamName: "count",
+		TagConfig: []*LogMetricConfigTag{{LogParamName: "code"}}}
+	active := &logMetricGroupNeObj{LogMetricGroup: "active", MetricConfig: []*logMetricNeObj{metric}}
+	disabled := &logMetricGroupNeObj{LogMetricGroup: "disabled", MetricConfig: []*logMetricNeObj{metric}}
+	job := &logMetricMonitorNeObj{Path: "/orders.log", ServiceGroup: "orders", MetricGroupConfig: []*logMetricGroupNeObj{active}}
+	values := make(map[string]*logMetricDisplayObj)
+	calcMetricGroupFunc(job, active, []map[string]interface{}{{"code": "valid", "count": 1}}, values)
+	calcMetricGroupFunc(job, disabled, []map[string]interface{}{{"code": "stale", "count": 1}}, values)
+	logMetricMonitorMetrics = buildLogMetricDisplayMetrics(values, nil)
+	logMetricMonitorMetrics = append(logMetricMonitorMetrics, &logMetricDisplayObj{Metric: "legacy"})
+
+	pruneInactiveLogMetricGroups([]*logMetricMonitorNeObj{job})
+	if len(logMetricMonitorMetrics) != 4 {
+		t.Fatalf("expected only the active avg, sum, count and legacy series, got %d", len(logMetricMonitorMetrics))
+	}
+	for _, sample := range logMetricMonitorMetrics {
+		if sample.Metric == metric.Metric && sample.Code != "valid" {
+			t.Fatalf("disabled group's sample still exported: %+v", sample)
+		}
+	}
+}

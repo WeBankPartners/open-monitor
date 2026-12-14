@@ -155,23 +155,28 @@ type logMetricStringMapNeObj struct {
 }
 
 type logMetricDisplayObj struct {
-	Id             string            `json:"id"`
-	Metric         string            `json:"metric"`
-	Path           string            `json:"path"`
-	Agg            string            `json:"agg"`
-	TEndpoint      string            `json:"t_endpoint"`
-	ServiceGroup   string            `json:"service_group"`
-	Tags           []string          `json:"tags"`
-	TagsString     string            `json:"tags_string"`
-	Value          float64           `json:"value"`
-	ValueObj       logMetricValueObj `json:"value_obj"`
-	Step           int64             `json:"step"`
-	Display        bool              `json:"display"` // 用来控制采集间隔,默认最小间隔10s,当间隔为30s时,通过display来控制30s才出现汇总一次数据
-	UpdateTime     int64             `json:"update_time"`
-	Code           string            `json:"code"`
-	RetCode        string            `json:"ret_code"`
-	LastActiveTime int64             `json:"last_active_time"`
-	ByAvgFlag      bool              `json:"by_avg_flag"`
+	Id             string               `json:"id"`
+	Metric         string               `json:"metric"`
+	Path           string               `json:"path"`
+	Agg            string               `json:"agg"`
+	TEndpoint      string               `json:"t_endpoint"`
+	ServiceGroup   string               `json:"service_group"`
+	Tags           []string             `json:"tags"`
+	TagsString     string               `json:"tags_string"`
+	Value          float64              `json:"value"`
+	ValueObj       logMetricValueObj    `json:"value_obj"`
+	Step           int64                `json:"step"`
+	Display        bool                 `json:"display"` // 用来控制采集间隔,默认最小间隔10s,当间隔为30s时,通过display来控制30s才出现汇总一次数据
+	UpdateTime     int64                `json:"update_time"`
+	Code           string               `json:"code"`
+	RetCode        string               `json:"ret_code"`
+	LastActiveTime int64                `json:"last_active_time"`
+	ByAvgFlag      bool                 `json:"by_avg_flag"`
+	GroupSeries    logMetricGroupSeries `json:"-"`
+}
+
+type logMetricGroupSeries struct {
+	Path, Endpoint, ServiceGroup, Group, Metric string
 }
 
 type logMetricValueObj struct {
@@ -667,6 +672,8 @@ func LogMetricMonitorHttpHandle(w http.ResponseWriter, r *http.Request) {
 func LogMetricMonitorHandleAction(requestParamBuff []byte) error {
 	params, err := parseLogMetricConfig(requestParamBuff)
 	if err == nil {
+		logMetricHttpLock.Lock()
+		defer logMetricHttpLock.Unlock()
 		applyLogMetricConfig(params)
 	}
 	return err
@@ -732,6 +739,31 @@ func applyLogMetricConfig(param []*logMetricMonitorNeObj) {
 		tmpLogMetricObjJobs = append(tmpLogMetricObjJobs, &newLogMetricObj)
 	}
 	logMetricMonitorJobs = tmpLogMetricObjJobs
+	pruneInactiveLogMetricGroups(tmpLogMetricObjJobs)
+}
+
+func pruneInactiveLogMetricGroups(jobs []*logMetricMonitorNeObj) {
+	active := make(map[logMetricGroupSeries]struct{})
+	for _, job := range jobs {
+		for _, group := range job.MetricGroupConfig {
+			for _, metric := range group.MetricConfig {
+				active[logMetricGroupSeries{job.Path, job.TargetEndpoint, job.ServiceGroup, group.LogMetricGroup, metric.Metric}] = struct{}{}
+			}
+		}
+	}
+	logMetricMonitorMetricLock.Lock()
+	defer logMetricMonitorMetricLock.Unlock()
+	kept := logMetricMonitorMetrics[:0]
+	for _, sample := range logMetricMonitorMetrics {
+		_, configured := active[sample.GroupSeries]
+		if sample.GroupSeries == (logMetricGroupSeries{}) || configured {
+			kept = append(kept, sample)
+		}
+	}
+	for i := len(kept); i < len(logMetricMonitorMetrics); i++ {
+		logMetricMonitorMetrics[i] = nil
+	}
+	logMetricMonitorMetrics = kept
 }
 
 func LogMetricSaveConfig(requestParamBuff []byte) error {
@@ -771,14 +803,14 @@ func StartCalcLogMetricCron() {
 	t := time.NewTicker(10 * time.Second).C
 	for {
 		<-t
-		go calcLogMetricData()
+		calcLogMetricData()
 	}
 }
 
 func calcLogMetricData() {
 	logMetricHttpLock.RLock()
+	defer logMetricHttpLock.RUnlock()
 	if len(logMetricMonitorJobs) == 0 {
-		logMetricHttpLock.RUnlock()
 		// 当配置为空时，清空结果列表（参考 monitor_process_linux.go 的做法）
 		logMetricMonitorMetricLock.Lock()
 		logMetricMonitorMetrics = []*logMetricDisplayObj{}
@@ -788,11 +820,12 @@ func calcLogMetricData() {
 	nowTimeUnix := time.Now().Unix()
 	existMetricMap := make(map[string]*logMetricDisplayObj)
 	for _, displayObj := range logMetricMonitorMetrics {
-		// 如果一个小时内都没再出现过该数据，就剔除掉它
+		// 连续 24 小时未匹配到日志的序列停止补零。
 		if displayObj.LastActiveTime > 0 && (displayObj.LastActiveTime+86400) < nowTimeUnix {
 			continue
 		}
-		existMetricMap[displayObj.Id] = displayObj
+		sample := *displayObj
+		existMetricMap[displayObj.Id] = &sample
 	}
 	//appendDisplayMap := make(map[string]int)
 	valueCountMap := make(map[string]*logMetricDisplayObj)
@@ -892,21 +925,15 @@ func calcLogMetricData() {
 				tmpMapData := <-metricGroupObj.DataChannel
 				matchDataList = append(matchDataList, tmpMapData)
 			}
-			calcMetricGroupFunc(lmObj.Path, lmObj.TargetEndpoint, lmObj.ServiceGroup, matchDataList, metricGroupObj.MetricConfig, valueCountMap)
+			calcMetricGroupFunc(lmObj, metricGroupObj, matchDataList, valueCountMap)
 		}
 	}
 	// appendDisplayMap是当数据上一次采集出现，但此次采集不出现，尝试把数据补个默认点上去，现在默认值是0
 	for k, v := range existMetricMap {
 		//level.Info(monitorLogger).Log("existMetricMap -> ", fmt.Sprintf("k:%s", k))
-		appendFlag := true
-		for id, _ := range valueCountMap {
-			if id == k {
-				appendFlag = false
-				break
-			}
-		}
+		_, matched := valueCountMap[k]
 		//level.Info(monitorLogger).Log("existMetricMap append -> ", fmt.Sprintf("k:%s", k))
-		if appendFlag {
+		if !matched {
 			if v.ByAvgFlag {
 				continue
 			}
@@ -928,7 +955,6 @@ func calcLogMetricData() {
 	//	}
 	//}
 	tmpLogMetricMetrics := buildLogMetricDisplayMetrics(valueCountMap, existMetricMap)
-	logMetricHttpLock.RUnlock()
 	logMetricMonitorMetricLock.Lock()
 	logMetricMonitorMetrics = tmpLogMetricMetrics
 	logMetricMonitorMetricLock.Unlock()
@@ -958,9 +984,10 @@ func transMetricGroupData(input interface{}, stringMap []*logMetricStringMapNeOb
 	return output
 }
 
-func calcMetricGroupFunc(logPath, endpoint, serviceGroup string, dataList []map[string]interface{}, metricConfigList []*logMetricNeObj, valueCountMap map[string]*logMetricDisplayObj) {
+func calcMetricGroupFunc(job *logMetricMonitorNeObj, group *logMetricGroupNeObj, dataList []map[string]interface{}, valueCountMap map[string]*logMetricDisplayObj) {
 	nowTimeUnix := time.Now().Unix()
-	for _, metricConfig := range metricConfigList {
+	for _, metricConfig := range group.MetricConfig {
+		series := logMetricGroupSeries{job.Path, job.TargetEndpoint, job.ServiceGroup, group.LogMetricGroup, metricConfig.Metric}
 		for _, tmpMapData := range dataList {
 			// Get metric tags
 			tagsNameList := []string{}
@@ -972,7 +999,7 @@ func calcMetricGroupFunc(logPath, endpoint, serviceGroup string, dataList []map[
 			// 根据值类型尝试转换成数值
 			metricValueMap := getLogMetricJsonMapValue(tmpMapData, metricConfig.StringMap)
 			if metricValueFloat, b := metricValueMap[metricConfig.LogParamName]; b {
-				tmpMetricKey := fmt.Sprintf("%s^%s^%s^%s", logPath, metricConfig.Metric, metricConfig.AggType, tmpTagString)
+				tmpMetricKey := fmt.Sprintf("%q^%q^%q^%q^%q^%q^%q", series.Path, series.Endpoint, series.ServiceGroup, series.Group, series.Metric, metricConfig.AggType, tmpTagString)
 				if valueExistObj, keyExist := valueCountMap[tmpMetricKey]; keyExist {
 					valueExistObj.ValueObj.Sum += metricValueFloat
 					valueExistObj.ValueObj.Count++
@@ -984,7 +1011,7 @@ func calcMetricGroupFunc(logPath, endpoint, serviceGroup string, dataList []map[
 					}
 					valueExistObj.LastActiveTime = nowTimeUnix
 				} else {
-					valueCountMap[tmpMetricKey] = &logMetricDisplayObj{Id: tmpMetricKey, Metric: metricConfig.Metric, Path: logPath, Agg: metricConfig.AggType, TEndpoint: endpoint, ServiceGroup: serviceGroup, TagsString: tmpTagString, Step: metricConfig.Step, ValueObj: logMetricValueObj{Sum: metricValueFloat, Max: metricValueFloat, Min: metricValueFloat, Count: 1}, Code: tmpCode, RetCode: tmpRetCode, LastActiveTime: nowTimeUnix}
+					valueCountMap[tmpMetricKey] = &logMetricDisplayObj{Id: tmpMetricKey, Metric: series.Metric, Path: series.Path, Agg: metricConfig.AggType, TEndpoint: series.Endpoint, ServiceGroup: series.ServiceGroup, TagsString: tmpTagString, Step: metricConfig.Step, ValueObj: logMetricValueObj{Sum: metricValueFloat, Max: metricValueFloat, Min: metricValueFloat, Count: 1}, Code: tmpCode, RetCode: tmpRetCode, LastActiveTime: nowTimeUnix, GroupSeries: series}
 				}
 			}
 		}
@@ -1047,9 +1074,10 @@ func buildLogMetricDisplayMetrics(valueCountMap, existMetricMap map[string]*logM
 			} else {
 				v.Value = 0
 			}
-			tmpLogMetricMetrics = append(tmpLogMetricMetrics, &logMetricDisplayObj{Id: fmt.Sprintf("%s^%s^%s^%s", v.Path, v.Metric, "avg", v.TagsString), ByAvgFlag: false, Metric: v.Metric, Path: v.Path, Agg: "avg", TEndpoint: v.TEndpoint, ServiceGroup: v.ServiceGroup, Tags: v.Tags, TagsString: v.TagsString, Value: v.Value, Step: v.Step, Display: v.Display, UpdateTime: v.UpdateTime, Code: v.Code, RetCode: v.RetCode, LastActiveTime: v.LastActiveTime})
-			tmpLogMetricMetrics = append(tmpLogMetricMetrics, &logMetricDisplayObj{Id: fmt.Sprintf("%s^%s^%s^%s", v.Path, v.Metric, "sum", v.TagsString), ByAvgFlag: true, Metric: v.Metric, Path: v.Path, Agg: "sum", TEndpoint: v.TEndpoint, ServiceGroup: v.ServiceGroup, Tags: v.Tags, TagsString: v.TagsString, Value: v.ValueObj.Sum, Step: v.Step, Display: v.Display, UpdateTime: v.UpdateTime, Code: v.Code, RetCode: v.RetCode, LastActiveTime: v.LastActiveTime})
-			tmpLogMetricMetrics = append(tmpLogMetricMetrics, &logMetricDisplayObj{Id: fmt.Sprintf("%s^%s^%s^%s", v.Path, v.Metric, "count", v.TagsString), ByAvgFlag: true, Metric: v.Metric, Path: v.Path, Agg: "count", TEndpoint: v.TEndpoint, ServiceGroup: v.ServiceGroup, Tags: v.Tags, TagsString: v.TagsString, Value: v.ValueObj.Count, Step: v.Step, Display: v.Display, UpdateTime: v.UpdateTime, Code: v.Code, RetCode: v.RetCode, LastActiveTime: v.LastActiveTime})
+			sum, count := *v, *v
+			sum.Id, sum.Agg, sum.Value, sum.ByAvgFlag = v.Id+"^sum", "sum", v.ValueObj.Sum, true
+			count.Id, count.Agg, count.Value, count.ByAvgFlag = v.Id+"^count", "count", v.ValueObj.Count, true
+			tmpLogMetricMetrics = append(tmpLogMetricMetrics, v, &sum, &count)
 		} else {
 			tmpLogMetricMetrics = append(tmpLogMetricMetrics, v)
 		}

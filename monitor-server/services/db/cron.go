@@ -251,12 +251,7 @@ func checkBusinessConfigMatchCodeCount() {
 	var logMetricGroupWarnDtoList []*m.LogMetricGroupWarnDto
 	var logMetricGroupWarnDto *m.LogMetricGroupWarnDto
 	var err error
-	maxCountStr := os.Getenv("MONITOR_BUSINESS_CONFIG_MAX_CODE_COUNT")
-	maxCount, _ := strconv.Atoi(maxCountStr)
-	if maxCount == 0 {
-		log.Warn(nil, log.LOGGER_APP, "system variable MONITOR_BUSINESS_CONFIG_MAX_CODE_COUNT is null")
-		maxCount = 1000
-	}
+	maxCount := businessConfigMaxCodeCount()
 	if metricKeyMap, err = getRecentCustomMetricCodeStats(maxCount); err != nil {
 		log.Error(nil, log.LOGGER_APP, "Get recent custom metric code fail", zap.Error(err))
 		return
@@ -372,14 +367,16 @@ func checkBusinessConfigMatchCodeCount() {
 // getRecentCustomMetricCodeStats 查询最近60秒所有自定义指标内容，统计每个key下不同code的数量，返回数量大于1000的key及其code列表
 func getRecentCustomMetricCodeStats(maxCount int) (map[string]int, error) {
 	// 1. 查询所有自定义 service_group
-	serviceGroups := GetLogMetricMonitorServiceGroups()
+	serviceGroups, err := GetLogMetricMonitorServiceGroups()
+	if err != nil {
+		return nil, err
+	}
 	result := make(map[string]map[string]struct{}) // key -> set of code
 	end := time.Now().Unix()
-	start := end - 60
-	step := int64(10)
+	start := end - businessCodeRecentSeconds
 	for _, sg := range serviceGroups {
-		promQL := fmt.Sprintf(`node_log_metric_monitor_value{service_group="%s", key=~".*_req_count$"}`, sg)
-		data, err := datasource.QueryPrometheusRange(promQL, start, end, step)
+		promQL := fmt.Sprintf(`node_log_metric_monitor_value{service_group=%q, key=~".*_req_count$"}`, sg)
+		data, err := datasource.QueryPrometheusRange(promQL, start, end, businessCodeStepSeconds)
 		if err != nil || data == nil {
 			continue
 		}

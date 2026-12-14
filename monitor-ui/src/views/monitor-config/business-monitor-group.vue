@@ -515,6 +515,7 @@
     </Modal>
     <CustomRegex ref="customRegexRef" @reloadMetricData="reloadMetricData"></CustomRegex>
     <BusinessMonitorGroupConfig ref="businessMonitorGroupConfigRef" @reloadMetricData="reloadMetricData"></BusinessMonitorGroupConfig>
+    <BusinessLogCodeLabels ref="businessLogCodeLabels" />
   </div>
 </template>
 
@@ -527,6 +528,7 @@ import {baseURL_config} from '@/assets/js/baseURL'
 import RegTest from '@/components/reg-test'
 import CustomRegex from '@/views/monitor-config/log-template-config/custom-regex.vue'
 import BusinessMonitorGroupConfig from '@/views/monitor-config/business-monitor-group-config.vue'
+import BusinessLogCodeLabels from '@/views/monitor-config/business-log-code-labels.vue'
 import axios from 'axios'
 import {showPoptipOnTable} from '@/assets/js/utils.js'
 
@@ -825,11 +827,16 @@ export default {
         },
         {
           title: this.$t('m_table_action'),
-          width: 180,
+          width: 220,
           key: 'index',
           fixed: 'right',
           render: (h, params) => (
             <div style='display: flex'>
+              <Tooltip placement="top" transfer content={this.$t('m_business_code_view')}>
+                <Button class="mr-1" size="small" aria-label={this.$t('m_business_code_view')} on-click={() => this.$refs.businessLogCodeLabels.open(params.row)}>
+                  <Icon type="md-list" size="16" />
+                </Button>
+              </Tooltip>
               <Tooltip placement="top" transfer content={this.$t('m_copy')}>
                 <Button class="mr-1" size="small" type="success" on-click={() => this.copySingleItem(params.row)}>
                   <Icon type="md-document" size="16"></Icon>
@@ -1602,7 +1609,8 @@ export default {
   components: {
     RegTest,
     CustomRegex,
-    BusinessMonitorGroupConfig
+    BusinessMonitorGroupConfig,
+    BusinessLogCodeLabels
   },
 }
 </script>
