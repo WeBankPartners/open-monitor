@@ -1344,16 +1344,14 @@ CREATE TABLE IF NOT EXISTS kubernetes_log_policy (
   spec_hash char(32) CHARACTER SET ascii NOT NULL,
   enabled tinyint(1) NOT NULL DEFAULT 1,
   revision int unsigned NOT NULL DEFAULT 1,
-  updated_at datetime(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
-  UNIQUE KEY uk_kubernetes_log_policy (cluster_id,namespace,workload_id,config_key)
+  updated_at datetime(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS kubernetes_log_policy_path (
   policy_guid char(32) CHARACTER SET ascii NOT NULL,
   log_path varchar(255) COLLATE utf8mb4_bin NOT NULL,
   monitor_guid varchar(64) NOT NULL PRIMARY KEY,
-  group_guid varchar(64) NOT NULL,
-  UNIQUE KEY uk_kubernetes_log_policy_path (policy_guid,log_path)
+  group_guid varchar(64) NOT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS kubernetes_log_pod (
