@@ -26,3 +26,6 @@ FROM metric m LEFT JOIN alarm_strategy s ON s.guid=CONCAT('strategy_',m.metric)
 WHERE m.monitor_type='k8s' AND m.service_group IS NULL AND m.metric IN
   ('k8s_pod_not_ready','k8s_pod_pending','k8s_pod_failed','k8s_pod_crash_loop','k8s_pod_image_pull_error','k8s_pod_container_restarts_15m')
   AND NOT EXISTS (SELECT 1 FROM chart WHERE group_id=@pod_health_group AND metric=m.metric);
+
+UPDATE endpoint_group SET display_name='default_k8s_group',update_time=NOW()
+WHERE guid='default_k8s_group' AND monitor_type='k8s' AND BINARY display_name='Kubernetes';

@@ -116,6 +116,18 @@ func TestKubernetesClusterMonitoringMySQL(t *testing.T) {
 	}
 	firstID := kubernetesClusterEndpointGUID(90000001)
 	secondID := kubernetesClusterEndpointGUID(90000002)
+	for _, search := range []string{".", "cluster-monitor-first", firstID} {
+		err, options := SearchHostByType(search, "k8s")
+		found := false
+		for _, option := range options {
+			if option.OptionValue == firstID && option.OptionText == firstID && option.OptionName == "cluster-monitor-first" {
+				found = true
+			}
+		}
+		if err != nil || !found {
+			t.Fatalf("cluster search for %q: %v, %v", search, options, err)
+		}
+	}
 	var membership int
 	_, err = x.SQL("select count(*) from endpoint_group_rel where endpoint in (?,?) and endpoint_group=?", firstID, secondID, kubernetesClusterEndpointGroup).Get(&membership)
 	if err != nil || membership != 2 {
@@ -123,6 +135,59 @@ func TestKubernetesClusterMonitoringMySQL(t *testing.T) {
 	}
 	if _, err = x.Exec("update endpoint_new set alarm_enable=0 where guid=?", firstID); err != nil {
 		t.Fatal(err)
+	}
+	// An existing cluster can lose its default membership without changing its name.
+	if _, err = x.Exec("delete from endpoint_group_rel where endpoint=? and endpoint_group=?", firstID, kubernetesClusterEndpointGroup); err != nil {
+		t.Fatal(err)
+	}
+	const otherGroup = "custom-k8s-test"
+	if _, err = x.Exec("insert into endpoint_group(guid,display_name,monitor_type) values (?,?,'k8s')", otherGroup, otherGroup); err != nil {
+		t.Fatal(err)
+	}
+	defer x.Exec("delete from endpoint_group where guid=?", otherGroup)
+	if err = AddGroupEndpointRel(firstID, otherGroup); err != nil {
+		t.Fatal(err)
+	}
+	// A relation saved through the UI has a generated GUID, not the endpoint GUID.
+	if _, err = x.Exec("update endpoint_group_rel set guid='manual-k8s-test' where endpoint=? and endpoint_group=?", secondID, kubernetesClusterEndpointGroup); err != nil {
+		t.Fatal(err)
+	}
+	if err = syncKubernetesClusterEndpoints(clusters); err != nil {
+		t.Fatal(err)
+	}
+	_, err = x.SQL("select count(*) from endpoint_group_rel where endpoint=? and endpoint_group=?", firstID, kubernetesClusterEndpointGroup).Get(&membership)
+	if err != nil || membership != 1 {
+		t.Fatalf("restored default group membership: %d, %v", membership, err)
+	}
+	// Repair each representation independently while preserving the UI membership.
+	if _, err = x.Exec("delete from endpoint where guid=?", firstID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = x.Exec("delete from endpoint_new where guid=?", secondID); err != nil {
+		t.Fatal(err)
+	}
+	if err = syncKubernetesClusterEndpoints(clusters); err != nil {
+		t.Fatal(err)
+	}
+	var legacyName string
+	if _, err = x.SQL("select name from endpoint where guid=?", firstID).Get(&legacyName); err != nil || legacyName != clusters[len(existing)].ClusterName {
+		t.Fatalf("restored legacy endpoint: %q, %v", legacyName, err)
+	}
+	var relations []models.EndpointGroupRelTable
+	if err = x.SQL("select * from endpoint_group_rel where endpoint in (?,?)", firstID, secondID).Find(&relations); err != nil {
+		t.Fatal(err)
+	}
+	var manual, custom bool
+	for _, rel := range relations {
+		if rel.Endpoint == secondID && rel.EndpointGroup == kubernetesClusterEndpointGroup && rel.Guid == "manual-k8s-test" {
+			manual = true
+		}
+		if rel.Endpoint == firstID && rel.EndpointGroup == otherGroup {
+			custom = true
+		}
+	}
+	if !manual || !custom || len(relations) != 3 {
+		t.Fatalf("unexpected memberships after repair: %+v", relations)
 	}
 	clusters[len(existing)].ClusterName += "-renamed"
 	if err = syncKubernetesClusterEndpoints(clusters); err != nil {

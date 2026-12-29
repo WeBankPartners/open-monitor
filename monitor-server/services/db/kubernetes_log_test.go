@@ -239,7 +239,7 @@ func TestKubernetesLogLifecycleMySQL(t *testing.T) {
 	}
 	for _, search := range []string{"orders-0", "10.1.2.5", discovered} {
 		err, options := SearchHostByType(search, "pod")
-		if err != nil || len(options) != 1 || options[0].OptionValue != discovered || options[0].OptionName != "orders-0 (10.1.2.5)" {
+		if err != nil || len(options) != 1 || options[0].OptionValue != discovered || options[0].OptionText != discovered || options[0].OptionName != "orders-0 (10.1.2.5)" {
 			t.Fatalf("Pod search for %s: %v, %v", search, options, err)
 		}
 	}

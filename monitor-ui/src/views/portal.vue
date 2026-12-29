@@ -5,6 +5,7 @@
         <Select
           style="width:400px;"
           v-model="endpoint"
+          :title="endpointLabel(endpointObject)"
           filterable
           clearable
           remote
@@ -13,9 +14,9 @@
           @on-open-change="getEndpointList('.')"
           @on-query-change="debounceGetEndpointList"
         >
-          <Option v-for="(option, index) in endpointList" :value="option.option_value" :label="option.option_text" :key="index">
+          <Option v-for="(option, index) in endpointList" :value="option.option_value" :label="endpointLabel(option)" :key="option.option_value">
             <TagShow :list="endpointList" name="option_type_name" :tagName="option.option_type_name" :index="index"></TagShow>
-            {{option.option_text}}
+            <span :title="endpointLabel(option)">{{ endpointLabel(option) }}</span>
           </Option>
           <Option value="moreTips" disabled>{{$t('m_tips_requestMoreData')}}</Option>
         </Select>
@@ -28,6 +29,7 @@
 </template>
 
 <script>
+import {endpointLabel} from '@/assets/js/pod'
 import {debounce} from 'lodash'
 import TagShow from '@/components/Tag-show.vue'
 export default {
@@ -54,7 +56,11 @@ export default {
     this.getEndpointList()
   },
   methods: {
+    endpointLabel,
     debounceGetEndpointList: debounce(function (tempQuery) {
+      if (tempQuery && tempQuery === endpointLabel(this.endpointObject)) {
+        return
+      }
       const query = tempQuery ? tempQuery : '.'
       this.getEndpointList(query)
     }, 500),

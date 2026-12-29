@@ -327,9 +327,16 @@ func SearchHost(endpoint string) (error, []*m.OptionModel) {
 func SearchHostByType(endpoint, optionTypeName string) (error, []*m.OptionModel) {
 	var options []*m.OptionModel
 	var hosts []*m.EndpointTable
-	endpoint = `%` + endpoint + `%`
-	query := "SELECT id,guid,name,ip,export_type FROM endpoint WHERE (guid LIKE ? OR (export_type='pod' AND (name LIKE ? OR ip LIKE ?)))"
-	params := []interface{}{endpoint, endpoint, endpoint}
+	pattern := "%" + endpoint + "%"
+	// The dashboard sends "." for the initial list. Kubernetes GUIDs do
+	// not contain an IP, and clusters and Pending Pods may have no IP.
+	namePattern := pattern
+	if endpoint == "." {
+		namePattern = "%"
+	}
+	query := `SELECT id,guid,name,ip,export_type FROM endpoint WHERE
+        (guid LIKE ? OR (export_type IN ('pod','k8s') AND name LIKE ?) OR (export_type='pod' AND ip LIKE ?))`
+	params := []interface{}{pattern, namePattern, pattern}
 	if optionTypeName != "" {
 		query += " AND export_type=?"
 		params = append(params, optionTypeName)
@@ -344,8 +351,11 @@ func SearchHostByType(endpoint, optionTypeName string) (error, []*m.OptionModel)
 			host.ExportType = "host"
 		}
 		option := &m.OptionModel{OptionText: host.Guid, OptionValue: host.Guid, OptionType: host.ExportType, Id: host.Id}
-		if host.ExportType == "pod" {
-			option.OptionName = fmt.Sprintf("%s (%s)", host.Name, host.Ip)
+		if host.ExportType == "pod" || host.ExportType == "k8s" {
+			option.OptionName = host.Name
+			if host.ExportType == "pod" && host.Name != "" && host.Ip != "" {
+				option.OptionName += " (" + host.Ip + ")"
+			}
 		}
 		options = append(options, option)
 	}

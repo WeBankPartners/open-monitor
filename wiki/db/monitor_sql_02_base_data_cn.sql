@@ -1374,7 +1374,7 @@ ALTER TABLE kubernetes_cluster ADD COLUMN kube_state_metrics_url varchar(1024) N
 INSERT INTO monitor_type(guid,display_name,system_type,create_user,create_time)
 VALUES ('k8s','k8s',1,'system',NOW());
 INSERT INTO endpoint_group(guid,display_name,monitor_type,create_user,update_user,update_time)
-VALUES ('default_k8s_group','Kubernetes','k8s','system','system',NOW());
+VALUES ('default_k8s_group','default_k8s_group','k8s','system','system',NOW());
 
 INSERT INTO metric(guid,metric,monitor_type,prom_expr,create_user,update_user,create_time,update_time) VALUES
   ('k8s_state_metrics_up__k8s','k8s_state_metrics_up','k8s',
@@ -1476,3 +1476,8 @@ WHERE m.monitor_type='k8s' AND m.service_group IS NULL AND m.metric IN
   ('k8s_pod_not_ready','k8s_pod_pending','k8s_pod_failed','k8s_pod_crash_loop','k8s_pod_image_pull_error','k8s_pod_container_restarts_15m')
   AND NOT EXISTS (SELECT 1 FROM chart WHERE group_id=@pod_health_group AND metric=m.metric);
 #@v3.7.9.22-end@;
+
+#@v3.7.9.23-begin@;
+UPDATE endpoint_group SET display_name='default_k8s_group',update_time=NOW()
+WHERE guid='default_k8s_group' AND monitor_type='k8s' AND BINARY display_name='Kubernetes';
+#@v3.7.9.23-end@;

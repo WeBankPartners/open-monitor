@@ -110,39 +110,70 @@ func kubernetesStateMetricsScrapeConfig(dir string) string {
 }
 
 func syncKubernetesClusterEndpoints(clusters []*models.KubernetesClusterTable) error {
-	var current []models.EndpointNewTable
-	if err := x.SQL("select guid,name from endpoint_new where monitor_type='k8s'").Find(&current); err != nil {
+	type clusterEndpoint struct {
+		Guid       string
+		Name       string
+		LegacyName string
+	}
+	var current []clusterEndpoint
+	// Cast the cluster GUID so MySQL can use the legacy utf8 endpoint.guid index.
+	if err := x.SQL(`select n.guid,n.name,e.name as legacy_name from endpoint_new n
+		left join endpoint e on e.guid=convert(n.guid using utf8) where n.monitor_type='k8s'`).Find(&current); err != nil {
 		return err
 	}
-	registered := make(map[string]string, len(current))
+	registered := make(map[string]clusterEndpoint, len(current))
 	for _, endpoint := range current {
-		registered[endpoint.Guid] = endpoint.Name
+		registered[endpoint.Guid] = endpoint
 	}
 	now := time.Now().Format(models.DatetimeFormat)
 	var actions []*Action
-	newMembers := false
-	for _, cluster := range clusters {
-		endpoint := kubernetesClusterEndpointGUID(cluster.Id)
-		oldName, exists := registered[endpoint]
-		delete(registered, endpoint)
-		if exists && oldName == cluster.ClusterName {
-			continue
+	// The UI generates relation GUIDs independently of the cluster endpoint GUID.
+	members := make(map[string]bool)
+	if len(clusters) > 0 {
+		var group []struct {
+			MonitorType string
+			Endpoint    string
 		}
-		actions = append(actions,
-			&Action{Sql: `insert into endpoint(guid,name,export_type,step,cluster,create_at) values (?,?,'k8s',30,'default',?)
-				on duplicate key update name=values(name)`, Param: []interface{}{endpoint, cluster.ClusterName, now}},
-			&Action{Sql: `insert into endpoint_new(guid,name,monitor_type,step,cluster,create_user,update_user,update_time)
-				values (?,?,'k8s',30,'default','system','system',?) on duplicate key update name=values(name),update_time=values(update_time)`,
-				Param: []interface{}{endpoint, cluster.ClusterName, now}},
-		)
-		if !exists {
-			newMembers = true
-			actions = append(actions, &Action{Sql: `insert into endpoint_group_rel(guid,endpoint,endpoint_group)
-				select ?,?,guid from endpoint_group where guid=? and monitor_type='k8s'
-				on duplicate key update guid=endpoint_group_rel.guid`, Param: []interface{}{endpoint, endpoint, kubernetesClusterEndpointGroup}})
+		if err := x.SQL(`select g.monitor_type,r.endpoint from endpoint_group g
+			left join endpoint_group_rel r on r.endpoint_group=g.guid where g.guid=?`, kubernetesClusterEndpointGroup).Find(&group); err != nil {
+			return err
+		}
+		if len(group) == 0 {
+			actions = append(actions, &Action{Sql: `insert into endpoint_group(guid,display_name,monitor_type,create_user,update_user,update_time)
+				values (?,?,'k8s','system','system',?) on duplicate key update guid=guid`,
+				Param: []interface{}{kubernetesClusterEndpointGroup, kubernetesClusterEndpointGroup, now}})
+		} else if group[0].MonitorType != "k8s" {
+			return fmt.Errorf("endpoint group %s has unexpected type %q", kubernetesClusterEndpointGroup, group[0].MonitorType)
+		}
+		for _, rel := range group {
+			members[rel.Endpoint] = true
 		}
 	}
-	if newMembers {
+	refreshRules := false
+	for _, cluster := range clusters {
+		endpoint := kubernetesClusterEndpointGUID(cluster.Id)
+		old, exists := registered[endpoint]
+		delete(registered, endpoint)
+		if !exists || old.LegacyName != cluster.ClusterName {
+			actions = append(actions, &Action{Sql: `insert into endpoint(guid,name,export_type,step,cluster,create_at) values (?,?,'k8s',30,'default',?)
+				on duplicate key update name=values(name)`, Param: []interface{}{endpoint, cluster.ClusterName, now}})
+		}
+		if !exists || old.Name != cluster.ClusterName {
+			actions = append(actions, &Action{Sql: `insert into endpoint_new(guid,name,monitor_type,step,cluster,create_user,update_user,update_time)
+				values (?,?,'k8s',30,'default','system','system',?) on duplicate key update name=values(name),update_time=values(update_time)`,
+				Param: []interface{}{endpoint, cluster.ClusterName, now}})
+		}
+		if !members[endpoint] {
+			actions = append(actions, &Action{Sql: `insert into endpoint_group_rel(guid,endpoint,endpoint_group)
+				select ?,?,g.guid from endpoint_group g left join endpoint_group_rel r on r.endpoint_group=g.guid and r.endpoint=?
+				where g.guid=? and g.monitor_type='k8s' and r.guid is null
+				on duplicate key update guid=endpoint_group_rel.guid`, Param: []interface{}{endpoint, endpoint, endpoint, kubernetesClusterEndpointGroup}})
+		}
+		if !exists || !members[endpoint] {
+			refreshRules = true
+		}
+	}
+	if refreshRules {
 		actions = append(actions, &Action{Sql: "update endpoint_group set update_time=? where guid=?", Param: []interface{}{now, kubernetesClusterEndpointGroup}})
 	}
 	if len(actions) > 0 {
@@ -162,7 +193,7 @@ func syncKubernetesClusterEndpoints(clusters []*models.KubernetesClusterTable) e
 			return err
 		}
 	}
-	if newMembers {
+	if refreshRules {
 		return SyncPrometheusRuleFile(kubernetesClusterEndpointGroup, false)
 	}
 	return nil

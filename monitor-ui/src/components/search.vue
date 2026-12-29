@@ -20,8 +20,9 @@
       <ul class="search-ul">
         <li class="search-li">
           <Select
-            style="width:300px;"
+            style="width:420px;max-width:80vw;"
             v-model="endpoint"
+            :title="endpointLabel(endpointObject)"
             filterable
             clearable
             remote
@@ -31,9 +32,9 @@
             @on-query-change="debounceGetEndpointList"
             @on-change="updateData"
           >
-            <Option v-for="(option, index) in endpointList" :value="option.option_value" :label="option.option_text" :key="index">
+            <Option v-for="(option, index) in endpointList" :value="option.option_value" :label="endpointLabel(option)" :key="option.option_value">
               <TagShow :list="endpointList" name="option_type_name" :tagName="option.option_type_name" :index="index"></TagShow>
-              {{option.option_text}}
+              <span :title="endpointLabel(option)">{{ endpointLabel(option) }}</span>
             </Option>
             <Option value="moreTips" disabled>{{$t('m_tips_requestMoreData')}}</Option>
           </Select>
@@ -101,9 +102,9 @@
 </template>
 
 <script>
-import {podTags} from '@/assets/js/pod'
+import {endpointLabel, podTags} from '@/assets/js/pod'
 import dayjs from 'dayjs'
-import {find, isEmpty, debounce} from 'lodash'
+import {find, debounce} from 'lodash'
 import {dataPick, autoRefreshConfig} from '@/assets/config/common-config'
 import TagShow from '@/components/Tag-show.vue'
 
@@ -180,6 +181,16 @@ export default {
       }
     }
   },
+  created() {
+    this.debounceGetEndpointList = debounce(query => {
+      if (query && query !== endpointLabel(this.endpointObject)) {
+        this.getEndpointList(query)
+      }
+    }, 500)
+  },
+  beforeDestroy() {
+    this.debounceGetEndpointList.cancel()
+  },
   async mounted() {
     await this.getEndpointList('.')
     this.getAllSelectedTypeList()
@@ -189,13 +200,9 @@ export default {
     if (this.$route.name === 'viewConfig') {
       outerData = null
     }
-    if (outerData && outerData.podContext) {
+    if (outerData && (outerData.option_value || outerData.option_name)) {
       await this.getChartsConfig(outerData)
       return
-    }
-    if (!this.$root.$validate.isEmpty_reset(outerData)) {
-      this.endpointObject = find(this.endpointList, {option_text: outerData.option_name})
-      this.endpoint = this.endpointObject.option_value
     }
     if (this.$root.$validate.isEmpty_reset(outerData) && !this.$root.$validate.isEmpty_reset(this.$route.query)) {
       this.endpoint = this.$route.query.endpoint || ''
@@ -208,6 +215,7 @@ export default {
     this.updateData()
   },
   methods: {
+    endpointLabel,
     getMainConfig() {
       if (this.$root.$validate.isEmpty_reset(this.endpointObject) && !this.$root.$validate.isEmpty_reset(this.$root.$store.state.ip)) {
         this.endpointObject = this.$root.$store.state.ip
@@ -257,11 +265,6 @@ export default {
     pickSecondDate(data) {
       this.compareSecondDate = data
     },
-    debounceGetEndpointList: debounce(function (query) {
-      if (query) {
-        this.getEndpointList(query)
-      }
-    }, 500),
     async getEndpointList(query = '.') {
       return new Promise(async resolve => {
         const params = {
@@ -271,7 +274,9 @@ export default {
           optionTypeName: this.selectedType
         }
         await this.request('GET', this.apiCenter.resourceSearch.api, params, responseData => {
-          this.endpointList = responseData
+          if (params.optionTypeName === this.selectedType) {
+            this.endpointList = responseData
+          }
           resolve(responseData)
         })
       })
@@ -290,16 +295,22 @@ export default {
       this.$delete(this.podScope, 'container')
     },
     async getChartsConfig(endpointObj) {
-      if (endpointObj && endpointObj.podContext) {
-        const c = endpointObj.podContext
-        await this.getEndpointList(endpointObj.option_value)
-        const selected = find(this.endpointList, {option_value: endpointObj.option_value})
+      if (endpointObj && (endpointObj.option_value || endpointObj.option_name)) {
+        const guid = endpointObj.option_value || endpointObj.option_name
+        let selected = find(this.endpointList, {option_value: guid})
+        if (!selected) {
+          const options = await this.getEndpointList(guid)
+          selected = find(options, {option_value: guid}) || find(options, {option_text: guid})
+        }
         if (!selected) {
           this.$Message.warning(this.$t('m_noData'))
           return
         }
         this.endpointObject = selected
         this.endpoint = selected.option_value
+      }
+      if (endpointObj && endpointObj.podContext) {
+        const c = endpointObj.podContext
         this.podScope = {
           ...c,
           originalNamespace: c.namespace,
@@ -317,10 +328,6 @@ export default {
         } else {
           this.dateRange = ['', '']
         }
-      } else if (!isEmpty(endpointObj) && endpointObj.option_name) {
-        await this.getEndpointList(endpointObj.option_name)
-        this.endpointObject = find(this.endpointList, {option_text: endpointObj.option_name})
-        this.endpoint = this.endpointObject.option_value
       }
       if (this.$root.$validate.isEmpty_reset(this.endpoint)) {
         return
@@ -402,6 +409,7 @@ export default {
       this.$parent.historyAlarm(this.endpointObject)
     },
     onSelectedTypeChange() {
+      this.debounceGetEndpointList.cancel()
       this.getEndpointList('.')
     },
     getAllSelectedTypeList() {

@@ -37,3 +37,14 @@ export function podTags(context) {
       tagValue: [context[key]]
     }))
 }
+
+// Kubernetes options keep their opaque GUID for queries and navigation.
+export function endpointLabel(option) {
+  if (!option) {
+    return ''
+  }
+  if ((option.type === 'pod' || option.type === 'k8s') && option.option_name) {
+    return option.option_name
+  }
+  return option.option_text || option.option_value
+}
