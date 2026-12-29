@@ -617,6 +617,8 @@ func GetAlarms(cond m.QueryAlarmCondition) (error, []*m.AlarmProblemQuery) {
 			result = append(result, v)
 		}
 	}
+	result = filterPodAlarms(result, cond.PodFilter)
+	enrichPodAlarms(result)
 	var sortResult []*m.AlarmProblemQuery
 	if len(result) >= 1 {
 		sortResult = result
@@ -1528,6 +1530,7 @@ func GetEndpointHistoryAlarm(param m.EndpointAlarmParam) (data m.AlarmProblemLis
 		}
 		v.AlarmDetail = buildAlarmDetailData(alarmDetailList, "<br/>")
 	}
+	enrichPodAlarms(data)
 	return
 }
 
@@ -1601,6 +1604,7 @@ func QueryAlarmBySql(sql string, params []interface{}, customQueryParam m.Custom
 			alarmQuery = append(alarmQuery, v)
 		}
 	}
+	alarmQuery = filterPodAlarms(alarmQuery, customQueryParam.PodFilter)
 	var alarmSortQuery m.AlarmProblemList
 	alarmSortQuery = alarmQuery
 	sort.Sort(alarmSortQuery)
@@ -1656,6 +1660,7 @@ func QueryAlarmBySql(sql string, params []interface{}, customQueryParam m.Custom
 	} else {
 		result.Data = alarmQuery
 	}
+	enrichPodAlarms(result.Data)
 	var alarmStrategyList, endpointList []string
 	for _, v := range result.Data {
 		if v.AlarmName == "" {
@@ -1776,6 +1781,7 @@ func QueryHistoryAlarm(param m.QueryHistoryAlarmParam) (err error, result m.Alar
 	if len(param.AlarmName) > 0 {
 		customQueryParam.AlterTitleList = append(customQueryParam.AlterTitleList, param.AlarmName...)
 	}
+	customQueryParam.PodFilter = param.PodFilter
 	customQueryParam.Enable = checkContainsCustomAlarm(param.Metric, param.Endpoint)
 	err, result = QueryAlarmBySql(sql, params, customQueryParam, param.Page)
 	return err, result

@@ -6,6 +6,7 @@ import (
 )
 
 type QueryMonitorData struct {
+	PodCluster           string    `json:"-"`
 	Start                int64     `json:"start"`
 	End                  int64     `json:"end"`
 	Endpoint             []string  `json:"endpoint"`

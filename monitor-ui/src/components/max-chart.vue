@@ -93,6 +93,7 @@
     <ChartLinesModal
       :isLineSelectModalShow="isLineSelectModalShow"
       :chartId="setChartConfigId"
+      :displayNames="lineDisplayNames"
       @modalClose="onLineSelectChangeCancel"
     >
     </ChartLinesModal>
@@ -132,6 +133,7 @@ export default {
       },
       isLineSelectModalShow: false,
       setChartConfigId: '',
+      lineDisplayNames: new Map(),
       chartInstance: null,
       apiCenter: this.$root.apiCenter,
       request: this.$root.$httpRequestEntrance.httpRequestEntrance
@@ -197,6 +199,7 @@ export default {
           params.data.push({
             endpoint: ep,
             metric: me,
+            tags: this.chartItem.podTags,
             compare_first_start: this.chartCondition.compareFirstDate[0],
             compare_first_end: this.chartCondition.compareFirstDate[1],
             compare_second_start: this.chartCondition.compareSecondDate[0],
@@ -253,6 +256,7 @@ export default {
       }
     },
     handleEditShowLines(config) {
+      this.lineDisplayNames = new Map((config.series || []).filter(s => s.display_name).map(s => [s.name, s.display_name]))
       this.setChartConfigId = config.chartId
       if (isEmpty(window['view-config-selected-line-data'][this.setChartConfigId])) {
         window['view-config-selected-line-data'][this.setChartConfigId] = {}

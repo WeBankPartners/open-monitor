@@ -129,10 +129,11 @@ type YaxisModel struct {
 }
 
 type SerialModel struct {
-	Type       string      `json:"type"`
-	YAxisIndex int         `json:"yAxisIndex"`
-	Name       string      `json:"name"`
-	Data       [][]float64 `json:"data"`
+	DisplayName string      `json:"display_name,omitempty"`
+	Type        string      `json:"type"`
+	YAxisIndex  int         `json:"yAxisIndex"`
+	Name        string      `json:"name"`
+	Data        [][]float64 `json:"data"`
 }
 
 type EChartOption struct {

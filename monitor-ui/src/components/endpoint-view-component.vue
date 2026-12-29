@@ -47,6 +47,7 @@
   </div>
 </template>
 <script>
+import AlarmEndpoint from '@/components/alarm-endpoint'
 import isEmpty from 'lodash/isEmpty'
 import Search from '@/components/search'
 import Charts from '@/components/charts'
@@ -115,7 +116,8 @@ export default {
             },
             {
               title: this.$t('m_field_endpoint'),
-              key: 'endpoint'
+              key: 'endpoint',
+              render: (h, params) => <AlarmEndpoint row={params.row} />
             },
             {
               title: this.$t('m_tableKey_content'),

@@ -1,10 +1,11 @@
 <template>
   <div class="single-chart" @mouseleave="onMouseLeaveContent">
-    <div v-if="!noDataTip" :id="elId" class="echart">
+    <div v-show="!noDataTip" :id="elId" class="echart">
     </div>
     <div v-if="noDataTip" class="echart echart-no-data-tip">
       {{chartTitle}}:
-      <span>~~~No Data!~~~</span>
+      <span>{{ /^(k8s_)?pod_/.test(chartInfo.metric[0]) ? $t('m_pod_no_samples') : '~~~No Data!~~~' }}</span>
+      <div v-if="chartInfo.metric[0] === 'pod_mem_used_percent'">{{ $t('m_pod_memory_hint') }}</div>
     </div>
   </div>
 </template>
@@ -120,6 +121,7 @@ export default {
         params.data.push({
           endpoint: this.chartInfo.endpoint[0],
           metric: this.chartInfo.metric[0],
+          tags: this.chartInfo.podTags,
           compare_first_start: this.params.compare_first_start,
           compare_first_end: this.params.compare_first_end,
           compare_second_start: this.params.compare_second_start,
@@ -138,9 +140,16 @@ export default {
           chartId: this.chartInfo.id + ''
         }
         responseData.metric = this.chartInfo.metric[0]
-        this.chartInstance = readyToDraw(this,responseData, this.chartIndex, chartConfig)
-        this.chartInstance.on('legendselectchanged', params => {
-          window['view-config-selected-line-data'][chartConfig.chartId] = cloneDeep(params.selected)
+        this.noDataTip = !responseData.series.length
+        this.chartTitle = responseData.title
+        this.$nextTick(() => {
+          if (this._isDestroyed || this.noDataTip) {
+            return
+          }
+          this.chartInstance = readyToDraw(this,responseData, this.chartIndex, chartConfig)
+          this.chartInstance.on('legendselectchanged', params => {
+            window['view-config-selected-line-data'][chartConfig.chartId] = cloneDeep(params.selected)
+          })
         })
       }, { isNeedloading: false })
     },

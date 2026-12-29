@@ -1,4 +1,8 @@
 {
+  "m_pod_not_recorded": "未记录 Pod",
+  "m_pod_namespace": "命名空间",
+  "m_pod_no_samples": "此时段无样本",
+  "m_pod_memory_hint": "工作集内存 / 内存上限。任一容器未设上限时不显示百分比。",
   "m_requestMoreData": "搜索获得更多数据…",
   "m_button_maintenanceWindow": "维护窗口",
   "m_alarmStatistics": "告警统计",

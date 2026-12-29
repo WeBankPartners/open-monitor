@@ -150,6 +150,9 @@ func GetAlarmStrategy(strategyGuid, conditionCrc string) (result models.AlarmStr
 				result.ConditionCrc = conditionRow.CrcHash
 				result.Metric = conditionRow.Metric
 				result.MetricName = conditionRow.MetricName
+				if conditionRow.MetricType == "pod" && models.IsPodResourceMetric(conditionRow.MetricName) {
+					result.MetricType = conditionRow.MetricType
+				}
 				result.MetricExpr = conditionRow.MetricExpr
 				result.Condition = conditionRow.Condition
 				result.Last = conditionRow.Last
@@ -587,9 +590,23 @@ func SyncPrometheusRuleFile(endpointGroup string, withoutReloadConfig bool) erro
 			clusterEndpointMap[tmpCluster.Id] = []*models.EndpointNewTable{}
 		}
 	}
+	// Scoped Pod rules already load all member identities in one query.
+	needGroupSelectors := len(monitorEngineStrategyList) > 0
+	for _, strategy := range strategyList {
+		if !IsScopedPodStrategy(strategy) {
+			needGroupSelectors = true
+			break
+		}
+	}
 	for _, cluster := range clusterList {
-		guidExpr, addressExpr, ipExpr, podExpr, clusterNameExpr := buildRuleReplaceExprNew(clusterEndpointMap[cluster])
-		ruleFileConfig := buildRuleFileContentNew(ruleFileName, guidExpr, addressExpr, ipExpr, podExpr, clusterNameExpr, copyStrategyListNew(strategyList))
+		var guidExpr, addressExpr, ipExpr, podExpr, clusterNameExpr string
+		if needGroupSelectors {
+			guidExpr, addressExpr, ipExpr, podExpr, clusterNameExpr = buildRuleReplaceExprNew(clusterEndpointMap[cluster])
+		}
+		ruleFileConfig, ruleErr := buildScopedRules(ruleFileName, clusterEndpointMap[cluster], copyStrategyListNew(strategyList), guidExpr, addressExpr, ipExpr, podExpr, clusterNameExpr)
+		if ruleErr != nil {
+			return fmt.Errorf("build rules for %s: %w", endpointGroup, ruleErr)
+		}
 		if cluster == "default" || cluster == "" {
 			prom.SyncLocalRuleConfig(models.RuleLocalConfigJob{WithoutReloadConfig: withoutReloadConfig, EndpointGroup: endpointGroup, Name: ruleFileConfig.Name, Rules: ruleFileConfig.Rules})
 		} else {
@@ -948,7 +965,9 @@ func GetAlarmObj(query *models.AlarmTable) (result models.AlarmTable, err error)
 		baseSql += " and endpoint=? "
 		queryParams = append(queryParams, query.Endpoint)
 	}
-	if query.Tags != "" {
+	// Old group alerts can have an empty tag string. A recovery must not
+	// match a different Pod on the same strategy.
+	if query.Tags != "" || models.IsPodResourceMetric(query.SMetric) {
 		baseSql += " and tags=? "
 		queryParams = append(queryParams, query.Tags)
 	}

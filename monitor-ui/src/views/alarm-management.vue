@@ -102,7 +102,7 @@
             @on-ok="deleteConfirmModal()"
           >
             <Button
-              :disabled="!isRealTimeAlarm || isEmpty(filters) || (isEmpty(filters.priority) && isEmpty(filters.alarm_name) && isEmpty(filters.metric) && isEmpty(filters.endpoint)) || resultData.length === 0"
+              :disabled="!isRealTimeAlarm || !!filters.pod_filter || isEmpty(filters) || (isEmpty(filters.priority) && isEmpty(filters.alarm_name) && isEmpty(filters.metric) && isEmpty(filters.endpoint)) || resultData.length === 0"
             >
               {{$t('m_batch_close')}}
             </Button>
@@ -662,6 +662,9 @@ export default {
         priority: []
       }
       if (this.isBatch) {
+        if (this.filters.pod_filter) {
+          return
+        }
         const find = this.filtersForShow.find(f => f.key === 'metric')
         if (find) {
           params.metric = find.value

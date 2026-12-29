@@ -22,7 +22,7 @@
             <Col span="12" v-for="(seriesName, index) in allShowLineName" :key="index">
             <Checkbox v-model="lineSelectModalData[chartId][seriesName]" @on-change="onSingleLineSelectChange">
               <Tooltip :content="seriesName" :transfer="false" :max-width='400'>
-                <div class="ellipsis-text-style">{{ seriesName }}</div>
+                <div class="ellipsis-text-style">{{ displayNames.get(seriesName) || seriesName }}</div>
               </Tooltip>
             </Checkbox>
             </Col>
@@ -49,6 +49,10 @@ export default {
     isLineSelectModalShow: {
       type: Boolean,
       default: false
+    },
+    displayNames: {
+      type: Map,
+      default: () => new Map()
     },
     chartId: {
       type: String,
@@ -84,7 +88,7 @@ export default {
   computed: {
     allShowLineName() {
       if (Object.keys(this.lineSelectModalData[this.chartId]).length > 0) {
-        return Object.keys(this.lineSelectModalData[this.chartId]).filter(item => item.indexOf(this.lineNameSearch) !== -1)
+        return Object.keys(this.lineSelectModalData[this.chartId]).filter(item => item.includes(this.lineNameSearch) || (this.displayNames.get(item) || '').includes(this.lineNameSearch))
       }
       return []
     }

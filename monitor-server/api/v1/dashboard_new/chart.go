@@ -161,6 +161,11 @@ func getChartConfigByChartId(param *models.ChartQueryParam, result *models.EChar
 			tmpMetric = dataConfig.Metric
 		}
 		for _, metric := range strings.Split(tmpMetric, "^") {
+			if ok, podErr := appendPodChart(&queryList, param, metric, endpointObj.ExportType, endpointObj.Guid, endpointObj.Cluster, param.Step, dataConfig.Tags); podErr != nil {
+				return nil, podErr
+			} else if ok {
+				continue
+			}
 			tmpPromQl := ""
 			if chartList[0].Metric == "db_monitor_count" && metric != "db_monitor_count" {
 				err, tmpPromQl = db.GetDbPromMetric(dataConfig.Endpoint, dataConfig.Metric, chartList[0].Legend)
@@ -255,6 +260,12 @@ func GetCustomChartConfig(param *models.ChartQueryParam, result *models.EChartOp
 				}
 			}
 			for _, endpoint := range endpointList {
+				if ok, podErr := appendPodChart(&queryList, param, dataConfig.Metric, endpoint.MonitorType, endpoint.Guid, endpoint.Cluster, endpoint.Step, dataConfig.Tags); podErr != nil {
+					return nil, podErr
+				} else if ok {
+					continue
+				}
+
 				tmpPromQL := db.ReplacePromQlKeyword(tmpPromQl, dataConfig.Metric, endpoint, dataConfig.Tags)
 				queryList = append(queryList, &models.QueryMonitorData{Start: param.Start, End: param.End, PromQ: tmpPromQL, Legend: legend, Metric: []string{dataConfig.Metric}, Endpoint: []string{endpoint.Guid}, Step: endpoint.Step, Cluster: endpoint.Cluster, CustomDashboard: true})
 			}
@@ -375,7 +386,7 @@ func GetChartConfigByCustom(param *models.ChartQueryParam) (queryList []*models.
 			} else {
 				tmpPromQL, _ := db.GetPromQLByMetric(dataConfig.Metric, tmpMonitorType, dataConfig.AppObject)
 				if tmpPromQL == "" {
-					if dataConfig.PromQl == "" {
+					if dataConfig.PromQl == "" && !(tmpMonitorType == "pod" && models.IsPodHealthMetric(dataConfig.Metric)) {
 						continue
 					}
 				} else {
@@ -396,6 +407,12 @@ func GetChartConfigByCustom(param *models.ChartQueryParam) (queryList []*models.
 		}
 		log.Debug(nil, log.LOGGER_APP, "GetChartConfigByCustom use endpoint query", log.JsonObj("config", dataConfig))
 		for _, endpoint := range endpointList {
+			if ok, podErr := appendPodChart(&queryList, param, dataConfig.Metric, endpoint.MonitorType, endpoint.Guid, endpoint.Cluster, endpoint.Step, dataConfig.Tags); podErr != nil {
+				return nil, podErr
+			} else if ok {
+				continue
+			}
+
 			tmpPromQL := dataConfig.PromQl
 			if customPromQL != "" && serviceGroupTag != "" && strings.Contains(tmpPromQL, serviceGroupTag) && !calcServiceGroupAll {
 				tmpPromQL = strings.ReplaceAll(tmpPromQL, serviceGroupTag, serviceGroupTag+",instance=\"$address\"")
@@ -556,7 +573,7 @@ func GetChartQueryData(queryList []*models.QueryMonitorData, param *models.Chart
 			query.Cluster = db.GetClusterAddress(query.Cluster)
 		}
 		for _, chartQuery := range param.Data {
-			if len(query.Metric) > 0 && chartQuery.Metric == query.Metric[0] {
+			if query.PodCluster == "" && len(query.Metric) > 0 && chartQuery.Metric == query.Metric[0] {
 				query.TagValues = chartQuery.Tags
 			}
 		}
@@ -589,7 +606,7 @@ func GetChartQueryData(queryList []*models.QueryMonitorData, param *models.Chart
 					tmpSerialDataStart := int64(tmpSerials[0].Data[0][0]) / 1000
 					// 如果查出来的数据时间和查询时间对不上，说明缺了一些数据，尝试从归档数据中去查
 					if tmpSerialDataStart > (param.Start + 120) {
-						_, _, tmpArchiveSerials := db.GetArchiveData(&models.QueryMonitorData{Start: query.Start, End: tmpSerialDataStart, Endpoint: query.Endpoint, Metric: query.Metric, Legend: query.Legend, CompareLegend: query.CompareLegend, SameEndpoint: query.SameEndpoint, TagValues: query.TagValues}, param.Aggregate)
+						_, _, tmpArchiveSerials := db.GetArchiveData(&models.QueryMonitorData{Start: query.Start, End: tmpSerialDataStart, Endpoint: query.Endpoint, Metric: query.Metric, Legend: query.Legend, CompareLegend: query.CompareLegend, SameEndpoint: query.SameEndpoint, TagValues: query.TagValues, PodCluster: query.PodCluster, CustomDashboard: query.PodCluster != "" && query.CustomDashboard}, param.Aggregate)
 						for _, tmpSerial := range tmpArchiveSerials {
 							if len(tmpSerial.Data) > 0 {
 								param.Aggregate = "none"
@@ -603,7 +620,7 @@ func GetChartQueryData(queryList []*models.QueryMonitorData, param *models.Chart
 					}
 				}
 			} else {
-				tmpErr, tmpStep, tmpSerials := db.GetArchiveData(&models.QueryMonitorData{Start: query.Start, End: query.End, Endpoint: query.Endpoint, Metric: query.Metric, Legend: query.Legend, CompareLegend: query.CompareLegend, SameEndpoint: query.SameEndpoint, TagValues: query.TagValues}, param.Aggregate)
+				tmpErr, tmpStep, tmpSerials := db.GetArchiveData(&models.QueryMonitorData{Start: query.Start, End: query.End, Endpoint: query.Endpoint, Metric: query.Metric, Legend: query.Legend, CompareLegend: query.CompareLegend, SameEndpoint: query.SameEndpoint, TagValues: query.TagValues, PodCluster: query.PodCluster, CustomDashboard: query.PodCluster != "" && query.CustomDashboard}, param.Aggregate)
 				if tmpErr != nil {
 					err = tmpErr
 					break
@@ -614,8 +631,8 @@ func GetChartQueryData(queryList []*models.QueryMonitorData, param *models.Chart
 			}
 		}
 		// 如果数据前后不是开始结束时间，补齐前后两个点
-		if param.Compare != nil && param.Compare.CompareSubTime > 0 {
-			// 如果是同环比数据就不补数
+		if query.PodCluster != "" || (param.Compare != nil && param.Compare.CompareSubTime > 0) {
+			// 同环比和 Pod 不补零，避免把缺失的健康样本显示为正常。
 		} else {
 			for _, subSerial := range tmpSerials {
 				if len(subSerial.Data) > 0 {
@@ -823,4 +840,23 @@ func getCalcValue(calcMethod string, data [][]float64) [][]float64 {
 	}
 	arr = append(arr, []float64{data[len(data)-1][0], dataVal})
 	return arr
+}
+
+// Keep Pod selectors on the query itself, so two series for the same
+// metric cannot overwrite one another's filters (including archive reads).
+func appendPodChart(queries *[]*models.QueryMonitorData, param *models.ChartQueryParam, metric, kind, guid, cluster string, step int, tags []*models.TagDto) (bool, error) {
+	q, err := db.PodChart(metric, kind, guid, tags)
+	if err != nil || q == nil {
+		return false, err
+	}
+	q.Cluster, q.Step, q.Start, q.End = cluster, step, param.Start, param.End
+	q.CompareLegend = param.Compare.CompareFirstLegend
+	*queries = append(*queries, q)
+	if q.CompareLegend != "" {
+		second := *q
+		second.Start, second.End = param.Compare.CompareSecondStartTimestamp, param.Compare.CompareSecondEndTimestamp
+		second.CompareLegend = param.Compare.CompareSecondLegend
+		*queries = append(*queries, &second)
+	}
+	return true, nil
 }

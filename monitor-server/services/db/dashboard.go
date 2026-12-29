@@ -135,6 +135,13 @@ func GetPromMetric(endpoint []string, metric string) (error, string) {
 		if reg == "" {
 			return fmt.Errorf("Can not match promQl with metric:%s and type:%s ", metric, host.ExportType), promQL
 		}
+		if host.ExportType == "pod" && m.IsPodResourceMetric(tmpMetric) && strings.Contains(reg, "$k8s_namespace") {
+			target, targetErr := getPodTarget(host.Guid)
+			if targetErr != nil {
+				return targetErr, ""
+			}
+			return nil, target.resourceExpr(reg)
+		}
 		if strings.Contains(reg, `$ip`) {
 			reg = strings.Replace(reg, "$ip", host.Ip, -1)
 		}
@@ -202,6 +209,13 @@ func ReplacePromQlKeyword(promQl, metric string, host *m.EndpointNewTable, tagLi
 		} else {
 			promQl = strings.Replace(promQl, "$guid", host.Guid, -1)
 		}
+	}
+	if host.MonitorType == "pod" && strings.Contains(promQl, "$k8s_namespace") && (m.IsPodResourceMetric(metric) || metric == "") {
+		target, targetErr := getPodTarget(host.Guid)
+		if targetErr != nil {
+			return ""
+		}
+		promQl = target.resourceExpr(promQl)
 	}
 	if strings.Contains(promQl, "$pod") {
 		promQl = strings.Replace(promQl, "$pod", host.Name, -1)
@@ -946,6 +960,7 @@ func queryArchiveTables(endpoint, metric, tag, agg string, dateList []string, qu
 	resultMap := make(map[string]m.DataSort)
 	recordTagMap := make(map[string]map[string]string)
 	recordNameMap := make(map[string]string)
+	displayNames := make(map[string]string)
 	for i, v := range dateList {
 		var tmpStart, tmpEnd int64
 		if i == 0 {
@@ -1009,6 +1024,9 @@ func queryArchiveTables(endpoint, metric, tag, agg string, dateList []string, qu
 					recordTagMap[rowData.Tags] = getKVMapFromArchiveTags(rowData.Tags)
 				}
 				recordNameMap[rowData.Tags] = datasource.GetSerialName(query, recordTagMap[rowData.Tags], tagLength, query.CustomDashboard)
+				if query.PodCluster != "" {
+					displayNames[recordNameMap[rowData.Tags]] = datasource.PodSeriesDisplay(query, recordTagMap[rowData.Tags])
+				}
 			}
 			tmpRowName := recordNameMap[rowData.Tags]
 			if _, b := resultMap[tmpRowName]; !b {
@@ -1020,7 +1038,7 @@ func queryArchiveTables(endpoint, metric, tag, agg string, dateList []string, qu
 	}
 	for k, v := range resultMap {
 		sort.Sort(v)
-		result = append(result, &m.SerialModel{Name: k, Data: v})
+		result = append(result, &m.SerialModel{Name: k, Data: v, DisplayName: displayNames[k]})
 	}
 	return result
 }
@@ -1029,7 +1047,9 @@ func getKVMapFromArchiveTags(tag string) map[string]string {
 	tMap := make(map[string]string)
 	for _, v := range strings.Split(tag, ",") {
 		kv := strings.Split(v, "=\"")
-		tMap[kv[0]] = kv[1][:len(kv[1])-1]
+		if len(kv) == 2 && len(kv[1]) > 0 {
+			tMap[kv[0]] = kv[1][:len(kv[1])-1]
+		}
 	}
 	return tMap
 }

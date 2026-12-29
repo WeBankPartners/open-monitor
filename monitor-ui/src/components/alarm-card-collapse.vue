@@ -71,7 +71,7 @@
                   type="ios-stats"
                   size="18"
                   class="fa-operate"
-                  v-if="!item.is_custom"
+                  v-if="!item.is_custom && alarmTarget(item)"
                   @click="goToEndpointView(item)"
                 />
               </Tooltip>
@@ -140,14 +140,14 @@
                 <label class="card-label" v-html="$t('m_field_endpoint')"></label>
                 <div class="card-content">
                   <div style="display:flex;align-items:center;width:100%;">
-                    <div class="ellipsis">
-                      <Tooltip :content="item.endpoint" :max-width="300">
-                        {{ item.endpoint }}
-                      </Tooltip>
+                    <AlarmEndpoint v-if="item.pod_context" :row="item" />
+                    <div v-else class="ellipsis">
+                      <Tooltip :content="item.endpoint" :max-width="300">{{ item.endpoint }}</Tooltip>
                     </div>
                     <img
+                      v-if="!item.pod_context || item.pod_context.pod"
                       class="filter-icon-flex"
-                      @click="addParams('endpoint', item.endpoint + '$*$' + item.endpoint_guid)"
+                      @click="filterEndpoint(item)"
                       src="../assets/img/icon_filter.png"
                     />
                   </div>
@@ -229,6 +229,8 @@
 </template>
 
 <script>
+import AlarmEndpoint from '@/components/alarm-endpoint'
+import {alarmTarget} from '@/assets/js/pod'
 import Vue from 'vue'
 import EndpointViewComponent from '@/components/endpoint-view-component'
 
@@ -283,12 +285,26 @@ export default {
     }
   },
   methods: {
-    goToEndpointView(alarmItem) {
-      const endpointObject = {
-        option_name: alarmItem.endpoint,
-        option_value: alarmItem.endpoint_guid,
-        type: alarmItem.endpoint_guid.split('_').slice(-1)[0],
+    alarmTarget,
+    filterEndpoint(row) {
+      if (!row.pod_context) {
+        this.addParams('endpoint', row.endpoint + '$*$' + row.endpoint_guid)
+        return
       }
+      const {
+        pod, namespace, cluster_guid, uid
+      } = row.pod_context
+      if (pod) {
+        Vue.set(this.$parent.filters, 'pod_filter', {
+          pod,
+          namespace,
+          cluster_guid,
+          uid
+        })
+      }
+    },
+    goToEndpointView(alarmItem) {
+      const endpointObject = alarmTarget(alarmItem)
       this.showEndpointView = true
       setTimeout(() => {
         this.$refs.endpointViewComponentRef.refreshConfig(endpointObject)
@@ -383,6 +399,7 @@ export default {
     }
   },
   components: {
+    AlarmEndpoint,
     EndpointViewComponent
   }
 }

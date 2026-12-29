@@ -1,4 +1,8 @@
 {
+  "m_pod_not_recorded": "Pod not recorded",
+  "m_pod_namespace": "Namespace",
+  "m_pod_no_samples": "No samples for this period",
+  "m_pod_memory_hint": "Working set / memory limit. Unavailable when any container has no limit.",
   "m_requestMoreData": "Search For More Data...",
   "m_button_maintenanceWindow": "Maintenance Window",
   "m_alarmStatistics": "Alarm Statistics",

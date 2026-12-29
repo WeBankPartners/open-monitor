@@ -192,6 +192,17 @@ func buildNewAlarm(param *m.AMRespAlert, nowTime time.Time) (alarm m.AlarmHandle
 
 func getNewAlarmEndpoint(param *m.AMRespAlert, strategyObj *m.AlarmStrategyMetricObj) (result m.EndpointNewTable, err error) {
 	result = m.EndpointNewTable{}
+	// A resolved event may arrive after Pod removal or during maintenance.
+	// Keep its original key. getNewAlarmWithStrategyGuid still requires an
+	// exact matching firing row (endpoint, nonempty tags and strategy).
+	if db.IsScopedPodStrategy(strategyObj) && (param.Status == "firing" || param.Labels["k8s_cluster"] != "") {
+		if param.Labels["k8s_cluster"] == "" || param.Labels["pod"] == "" || param.Labels["namespace"] == "" || param.Labels["e_guid"] == "" {
+			return result, fmt.Errorf("incomplete Pod identity for %s", strategyObj.Metric)
+		}
+		if param.Status == "resolved" {
+			return m.EndpointNewTable{Guid: param.Labels["e_guid"], MonitorType: "pod"}, nil
+		}
+	}
 	if param.Labels["process_guid"] != "" {
 		result.Guid = param.Labels["process_guid"]
 	} else if param.Labels["t_endpoint"] != "" {
@@ -299,6 +310,11 @@ func getNewAlarmWithStrategyGuid(alarm *m.AlarmHandleObj, param *m.AMRespAlert, 
 		return
 	}
 	existAlarmQuery := m.AlarmTable{Endpoint: alarm.Endpoint, Tags: alarm.Tags, AlarmStrategy: alarm.AlarmStrategy, Status: "firing"}
+	if db.IsScopedPodStrategy(strategyObj) {
+		existAlarmQuery.SMetric = strategyObj.MetricName
+		existAlarm, err = db.GetAlarmObj(&existAlarmQuery)
+		return
+	}
 	existAlarm, _ = db.GetAlarmObj(&existAlarmQuery)
 	return
 }
@@ -406,7 +422,7 @@ func GetHistoryAlarm(c *gin.Context) {
 			endpointObj := m.EndpointTable{Guid: idParam}
 			err = db.GetEndpoint(&endpointObj)
 			if err != nil || endpointObj.Guid == "" {
-				mid.ReturnValidateError(c, fmt.Sprintf("Endpoint guid:%d fetch data fail", idParam))
+				mid.ReturnValidateError(c, fmt.Sprintf("Endpoint guid:%s fetch data fail", idParam))
 				return
 			}
 			endpoint = endpointObj.Guid
@@ -617,6 +633,7 @@ func QueryProblemAlarmByPage(c *gin.Context) {
 		Token:               c.GetHeader("Authorization"),
 		Query:               param.Query,
 		Sorting:             param.Sorting,
+		PodFilter:           param.PodFilter,
 	})
 	if err != nil {
 		mid.ReturnQueryTableError(c, "alarm", err)

@@ -97,6 +97,7 @@ type AlarmHandleObj struct {
 }
 
 type AlarmProblemQuery struct {
+	PodContext         *PodContext           `json:"pod_context,omitempty" xorm:"-"`
 	Id                 int                   `json:"id"`
 	StrategyId         int                   `json:"strategy_id"`
 	Endpoint           string                `json:"endpoint"`
@@ -495,6 +496,7 @@ type QueryProblemAlarmDto struct {
 }
 
 type QueryProblemAlarmPageDto struct {
+	PodFilter         *PodContext          `json:"pod_filter,omitempty"`
 	Endpoint          []string             `json:"endpoint"`
 	Metric            []string             `json:"metric"`
 	Priority          []string             `json:"priority"`
@@ -506,15 +508,16 @@ type QueryProblemAlarmPageDto struct {
 }
 
 type QueryHistoryAlarmParam struct {
-	Start     int64     `json:"start" binding:"required"`
-	End       int64     `json:"end" binding:"required"`
-	Filter    string    `json:"filter" binding:"required"`
-	Endpoint  []string  `json:"endpoint"`
-	Metric    []string  `json:"metric"`
-	AlarmName []string  `json:"alarm_name"`
-	Priority  []string  `json:"priority"`
-	Page      *PageInfo `json:"page"`
-	Query     string    `json:"query"`
+	PodFilter *PodContext `json:"pod_filter,omitempty"`
+	Start     int64       `json:"start" binding:"required"`
+	End       int64       `json:"end" binding:"required"`
+	Filter    string      `json:"filter" binding:"required"`
+	Endpoint  []string    `json:"endpoint"`
+	Metric    []string    `json:"metric"`
+	AlarmName []string    `json:"alarm_name"`
+	Priority  []string    `json:"priority"`
+	Page      *PageInfo   `json:"page"`
+	Query     string      `json:"query"`
 }
 
 type AlertWindowTable struct {
@@ -539,6 +542,7 @@ type AlertWindowParam struct {
 }
 
 type CustomAlarmQueryParam struct {
+	PodFilter      *PodContext `json:"pod_filter,omitempty"`
 	Enable         bool
 	Level          []string
 	Start          string
@@ -770,6 +774,7 @@ type EndpointAlarmParam struct {
 }
 
 type QueryAlarmCondition struct {
+	PodFilter           *PodContext `json:"pod_filter,omitempty"`
 	AlarmTable          AlarmTable
 	Limit               int
 	ExtOpenAlarm        bool

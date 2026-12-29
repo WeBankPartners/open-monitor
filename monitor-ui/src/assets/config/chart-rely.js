@@ -9,7 +9,7 @@ require('echarts/lib/component/legend')
 require('echarts/lib/component/toolbox')
 require('echarts/lib/component/dataZoom')
 require('echarts/lib/component/legendScroll')
-const {isEmpty} = require('lodash')
+const {isEmpty, escape} = require('lodash')
 
 import { generateAdjacentColors, stringToNumber } from './random-color'
 const echarts = require('echarts/lib/echarts')
@@ -170,6 +170,7 @@ export const drawChart = function (that,config,userConfig, elId) {
   if (finalConfig.params && finalConfig.params.lineType === 2) {
     isTwoYaxes = true
   }
+  const displayNames = new Map(config.series.filter(s => s.display_name).map(s => [s.name, s.display_name]))
   const minMax = mgmtYAxesMinMax(config.series)
   const option = {
     backgroundColor: '#f5f7f9',
@@ -207,6 +208,12 @@ export const drawChart = function (that,config,userConfig, elId) {
         const seconds = date.getSeconds()>=10?date.getSeconds():'0'+date.getSeconds()
         str=hours+':'+minutes+':'+seconds
         let res = `<div>${str}</div>`
+        if (displayNames.size) {
+          return res + params.map(item => {
+            const label = displayNames.get(item.seriesName) || item.seriesName
+            return '<div>' + item.marker + escape(label) + ' ' + Number(item.data[1]).toFixed(3) + '</div>'
+          }).join('')
+        }
         const regex = /{.*}/
         const isAllSeriesNameContainBrackets = params.every(item => regex.test(item.seriesName))
         // 所有指标中均包含大括号启用分组、否则不原样显示
@@ -284,6 +291,7 @@ export const drawChart = function (that,config,userConfig, elId) {
       y: 'bottom',
       padding: 25,
       orient: 'horizontal',
+      formatter: name => displayNames.get(name) || name,
       data: config.legend
     },
     calculable: false,

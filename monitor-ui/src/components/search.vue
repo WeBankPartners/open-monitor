@@ -38,6 +38,17 @@
             <Option value="moreTips" disabled>{{$t('m_tips_requestMoreData')}}</Option>
           </Select>
         </li>
+        <template v-if="endpointObject && endpointObject.type === 'k8s'">
+          <li class="search-li">
+            <Input v-model.trim="podScope.namespace" :placeholder="$t('m_pod_namespace')" clearable style="width: 160px" @on-enter="getChartsConfig()" />
+          </li>
+          <li class="search-li">
+            <Input v-model.trim="podScope.pod" placeholder="Pod" clearable style="width: 230px" @on-enter="getChartsConfig()" />
+          </li>
+          <li v-if="podScope.uid" class="search-li">
+            <Tag closable @on-close="clearPodInstance">UID {{ podScope.uid.slice(0, 8) }} {{ podScope.container }}</Tag>
+          </li>
+        </template>
         <template v-if="!is_mom_yoy">
           <li class="search-li">
             <Select filterable v-model="timeTnterval" :disabled="disableTime" style="width:80px" @on-change="getChartsConfig()">
@@ -90,6 +101,8 @@
 </template>
 
 <script>
+import {podTags} from '@/assets/js/pod'
+import dayjs from 'dayjs'
 import {find, isEmpty, debounce} from 'lodash'
 import {dataPick, autoRefreshConfig} from '@/assets/config/common-config'
 import TagShow from '@/components/Tag-show.vue'
@@ -105,6 +118,10 @@ export default {
   data() {
     return {
       endpoint: '',
+      podScope: {
+        namespace: '',
+        pod: ''
+      },
       endpointObject: {},
       endpointList: [],
       ip: {},
@@ -131,7 +148,23 @@ export default {
     }
   },
   watch: {
+    'podScope.namespace': function (value) {
+      if (value !== this.podScope.originalNamespace) {
+        this.clearPodInstance()
+      }
+    },
+    'podScope.pod': function (value) {
+      if (value !== this.podScope.originalPod) {
+        this.clearPodInstance()
+      }
+    },
     endpoint(val) {
+      if (val !== this.podScope.cluster_guid) {
+        this.podScope = {
+          namespace: '',
+          pod: ''
+        }
+      }
       if (val) {
         this.endpointObject = this.endpointList.find(ep => ep.option_value === val)
       } else {
@@ -155,6 +188,10 @@ export default {
     let outerData = jumpCallData || this.$route.params
     if (this.$route.name === 'viewConfig') {
       outerData = null
+    }
+    if (outerData && outerData.podContext) {
+      await this.getChartsConfig(outerData)
+      return
     }
     if (!this.$root.$validate.isEmpty_reset(outerData)) {
       this.endpointObject = find(this.endpointList, {option_text: outerData.option_name})
@@ -248,8 +285,39 @@ export default {
     disabledEndpoint(val) {
       this.endpointExternal = val
     },
+    clearPodInstance() {
+      this.$delete(this.podScope, 'uid')
+      this.$delete(this.podScope, 'container')
+    },
     async getChartsConfig(endpointObj) {
-      if (!isEmpty(endpointObj) && endpointObj.option_name) {
+      if (endpointObj && endpointObj.podContext) {
+        const c = endpointObj.podContext
+        await this.getEndpointList(endpointObj.option_value)
+        const selected = find(this.endpointList, {option_value: endpointObj.option_value})
+        if (!selected) {
+          this.$Message.warning(this.$t('m_noData'))
+          return
+        }
+        this.endpointObject = selected
+        this.endpoint = selected.option_value
+        this.podScope = {
+          ...c,
+          originalNamespace: c.namespace,
+          originalPod: c.pod
+        }
+        this.disableTime = !!endpointObj.alarmEnd
+        if (endpointObj.alarmEnd) {
+          this.dateRange = [
+            dayjs(endpointObj.alarmStart).subtract(10, 'minute')
+              .format('YYYY-MM-DD HH:mm:ss'),
+            dayjs(endpointObj.alarmEnd).add(10, 'minute')
+              .format('YYYY-MM-DD HH:mm:ss')
+          ]
+          this.autoRefresh = 0
+        } else {
+          this.dateRange = ['', '']
+        }
+      } else if (!isEmpty(endpointObj) && endpointObj.option_name) {
         await this.getEndpointList(endpointObj.option_name)
         this.endpointObject = find(this.endpointList, {option_text: endpointObj.option_name})
         this.endpoint = this.endpointObject.option_value
@@ -303,6 +371,11 @@ export default {
       }
       url = '/monitor/api/v1' + url.replace(`{${key}}`,params[key])
       this.request('GET',url, params, responseData => {
+        if (this.endpointObject.type === 'k8s') {
+          responseData.forEach(panel => (panel.charts || []).forEach(chart => {
+            chart.podTags = podTags(this.podScope)
+          }))
+        }
         this.$parent.manageCharts(responseData, params)
       },{isNeedloading: false})
     },

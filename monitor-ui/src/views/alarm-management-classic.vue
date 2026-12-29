@@ -21,6 +21,8 @@
 </template>
 
 <script>
+import {alarmTarget} from '@/assets/js/pod'
+import AlarmEndpoint from '@/components/alarm-endpoint'
 const alarmLevelMap = {
   low: {
     label: 'm_low',
@@ -60,7 +62,8 @@ export default {
         {
           title: this.$t('m_field_endpoint'),
           key: 'endpoint',
-          minWidth: 120
+          render: (h, params) => <AlarmEndpoint row={params.row} />,
+          minWidth: 160
         },
         {
           title: this.$t('m_tableKey_content'),
@@ -132,6 +135,7 @@ export default {
                 <Button
                   size="small"
                   type="primary"
+                  disabled={!alarmTarget(params.row)}
                   onClick={() => this.goToEndpointView(params.row)}
                   style="margin-right:5px;"
                 >
@@ -199,11 +203,7 @@ export default {
       this.tableData = this.changeResultData(resultData)
     },
     goToEndpointView(alarmItem) {
-      const endpointObject = {
-        option_name: alarmItem.endpoint,
-        option_value: alarmItem.endpoint,
-        type: alarmItem.endpoint.split('_').slice(-1)[0]
-      }
+      const endpointObject = alarmTarget(alarmItem)
       localStorage.setItem('jumpCallData', JSON.stringify(endpointObject))
       const news = this.$router.resolve({name: 'endpointView'})
       window.open(news.href, '_blank')

@@ -12,6 +12,10 @@
       </div>
       <template slot='list'>
         <Form ref="fliters" :label-width="70" class="drop-down-content" @click="(e) => {e.stopPropagation()}">
+          <FormItem v-if="filters.pod_filter" label="Pod">
+            <Tag closable @on-close="clearPod">{{ filters.pod_filter.pod }}</Tag>
+            <div>{{ filters.pod_filter.cluster_guid }} {{ filters.pod_filter.namespace }}</div>
+          </FormItem>
           <FormItem :label="$t('m_alarm_query')">
             <Input v-model.trim="filters.query"
                    clearable
@@ -184,7 +188,7 @@ export default ({
     filterParamsCount() {
       let count = 0
       for (const key in this.filters) {
-        if (this.filters[key] && this.filters[key].length) {
+        if (this.filters[key] && (this.filters[key].length || key === 'pod_filter')) {
           count++
         }
       }
@@ -210,6 +214,10 @@ export default ({
         this.filtersMetricOptions = res.metricList
         this.processOptions()
       })
+    },
+    clearPod() {
+      this.$delete(this.filters, 'pod_filter')
+      this.onFilterChange()
     },
     onResetButtonClick() {
       this.filters = cloneDeep(initFilters)

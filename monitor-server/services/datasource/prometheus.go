@@ -146,6 +146,7 @@ func PrometheusData(query *m.QueryMonitorData) []*m.SerialModel {
 		var serial m.SerialModel
 		serial.Type = "line"
 		serial.Name = GetSerialName(query, otr.Metric, len(data.Data.Result), query.CustomDashboard)
+		serial.DisplayName = PodSeriesDisplay(query, otr.Metric)
 		// 同环比 指标
 		if query.ComparisonFlag == "Y" {
 			if otr.Metric["calc_type"] == "diff" {
@@ -384,7 +385,13 @@ func GetSerialName(query *m.QueryMonitorData, tagMap map[string]string, dataLeng
 			} else {
 				tmpName = fmt.Sprintf("%s:%s", endpoint, metric)
 			}
-			tmpName = appendTagString(tmpName, tagMap, []string{})
+			if query.PodCluster != "" && m.IsPodResourceMetric(metric) {
+				// The endpoint GUID already identifies the namespace. Keep
+				// the original key used by saved colors and selected lines.
+				tmpName = appendTagString(tmpName, tagMap, []string{"pod"})
+			} else {
+				tmpName = appendTagString(tmpName, tagMap, []string{})
+			}
 		} else if legend == "$custom_metric" {
 			tmpName = metric
 			if dataLength > 1 {
@@ -750,4 +757,30 @@ func ResetPrometheusMetricMap(tagMap map[string]string) map[string]string {
 		}
 	}
 	return tagMap
+}
+
+// Keep the original metric:endpoint{labels} key for ECharts selection and
+// saved colors. Only the text shown to the user needs the short Pod identity.
+func PodSeriesDisplay(q *m.QueryMonitorData, labels map[string]string) string {
+	if q.PodCluster == "" || len(q.Metric) == 0 || labels["pod"] == "" {
+		return ""
+	}
+	name := labels["pod"]
+	if container := labels["container"]; container != "" {
+		name += " / " + container
+	}
+	if uid := labels["uid"]; uid != "" {
+		if len(uid) > 8 {
+			uid = uid[:8]
+		}
+		name += " [" + uid + "]"
+	}
+	scope := q.PodCluster
+	if ns := labels["namespace"]; ns != "" {
+		scope += "/" + ns
+	}
+	if q.CompareLegend != "" {
+		name = q.CompareLegend + " " + name
+	}
+	return name + " · " + q.Metric[0] + " · " + scope
 }
