@@ -1488,9 +1488,7 @@ JOIN panel p ON p.chart_group=c.group_id
 JOIN dashboard d ON d.panels_group=p.group_id
 WHERE d.dashboard_type IN ('pod','k8s') AND p.title='Pod Health' AND p.service_group IS NULL
   AND c.metric IN ('k8s_pod_crash_loop','k8s_pod_image_pull_error');
-#@v3.7.9.24-end@;
 
-#@v3.7.9.25-begin@;
 -- pod.memory 展示工作集用量。仅将旧版按 Pod IP 匹配的兼容公式升级为按命名空间查询。
 INSERT INTO metric(guid,metric,monitor_type,prom_expr,create_user,update_user,create_time,update_time)
 VALUES ('pod_mem_working_set_mib__pod','pod_mem_working_set_mib','pod',
@@ -1503,4 +1501,4 @@ UPDATE chart c JOIN panel p ON p.chart_group=c.group_id JOIN dashboard d ON d.pa
 SET c.metric='pod_mem_working_set_mib',c.unit='MiB'
 WHERE d.dashboard_type='pod' AND p.title='pod' AND p.service_group IS NULL
   AND c.title='pod.memory' AND c.metric='pod_mem_used_percent' AND c.unit='%';
-#@v3.7.9.25-end@;
+#@v3.7.9.24-end@;
