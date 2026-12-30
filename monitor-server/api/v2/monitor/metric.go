@@ -24,7 +24,7 @@ var defaultMonitorTypeMetricMap = map[string][]string{
 	"telnet":  {"telnet_alive"},
 	"redis":   {"redis_alive", "redis_cmd_num", "redis_db_keys", "redis_mem_used", "redis_expire_key", "redis_client_used_percent"},
 	"process": {"process_mem_byte", "process_alive_count", "process_cpu_used_percent"},
-	"pod":     {"pod_cpu_used_percent", "pod_mem_used_percent"},
+	"pod":     {"pod_cpu_used_percent", "pod_mem_used_percent", "pod_mem_working_set_mib"},
 	"ping":    {"ping_loss", "ping_alive"},
 	"nginx":   {"nginx_connect_active", "nginx_handle_request"},
 	"mysql":   {"mysql_alive", "mysql_requests", "db_count_change", "db_monitor_count", "mysql_threads_max", "mysql_buffer_status", "mysql_threads_connected", "mysql_connect_used_percent"},

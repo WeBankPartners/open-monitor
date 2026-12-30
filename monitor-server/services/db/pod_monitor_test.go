@@ -104,14 +104,24 @@ func TestPodMonitorMySQL(t *testing.T) {
 	if err != nil || len(rules.Rules) != 4 {
 		t.Fatalf("rules: %d %v", len(rules.Rules), err)
 	}
-	checkPodPrometheus(t, rules)
+	var chartCount int
+	if _, err := x.SQL(`select count(*) from chart c join panel p on p.chart_group=c.group_id
+		join dashboard d on d.panels_group=p.group_id where d.dashboard_type='pod' and p.service_group is null
+		and c.title='pod.memory' and c.metric='pod_mem_working_set_mib' and c.unit='MiB'`).Get(&chartCount); err != nil || chartCount != 1 {
+		t.Fatalf("default pod.memory chart: %d, %v", chartCount, err)
+	}
+	memory, err := PodChart("pod_mem_working_set_mib", "pod", "test_green_pod", nil)
+	if err != nil || memory == nil {
+		t.Fatalf("working set query: %v, %v", memory, err)
+	}
+	checkPodPrometheus(t, rules, memory.PromQ)
 	for _, r := range rules.Rules {
 		ns := r.Labels["namespace"]
 		if !strings.Contains(r.Expr, `namespace="`+ns+`"`) || !strings.Contains(r.Expr, `job="k8s-cadvisor-pod-test"`) || strings.Contains(r.Expr, "$") || r.Labels["e_guid"] != "test_"+ns+"_pod" || r.Labels["uid"] != ns+"-uid" || r.Labels["k8s_cluster"] != cluster {
 			t.Fatalf("wrong scope %+v", r)
 		}
 	}
-	for _, metric := range []string{"pod_cpu_used_percent", "pod_mem_used_percent", "k8s_pod_not_ready", "k8s_pod_pending", "k8s_pod_failed", "k8s_pod_image_pull_error", "k8s_pod_crash_loop", "k8s_pod_container_restarts_15m"} {
+	for _, metric := range []string{"pod_cpu_used_percent", "pod_mem_used_percent", "pod_mem_working_set_mib", "k8s_pod_not_ready", "k8s_pod_pending", "k8s_pod_failed", "k8s_pod_image_pull_error", "k8s_pod_crash_loop", "k8s_pod_container_restarts_15m"} {
 		q, err := PodChart(metric, "pod", "test_blue_pod", nil)
 		if err != nil || q == nil || !strings.Contains(q.PromQ, `namespace="blue"`) || !strings.Contains(q.PromQ, `pod="db-0"`) || strings.Contains(q.PromQ, "$") {
 			t.Fatalf("%s: %+v %v", metric, q, err)
@@ -182,7 +192,7 @@ func TestPodMonitorMySQL(t *testing.T) {
 
 // Optional promtool validation checks the generated YAML, not an independent
 // copy of the formulas. Include aggregate, pause and other-namespace series.
-func checkPodPrometheus(t *testing.T, group m.RFGroup) {
+func checkPodPrometheus(t *testing.T, group m.RFGroup, workingSet string) {
 	t.Helper()
 	tool, err := exec.LookPath("promtool")
 	if err != nil {
@@ -197,7 +207,7 @@ func checkPodPrometheus(t *testing.T, group m.RFGroup) {
 	if err = os.WriteFile(filepath.Join(dir, "rules.yml"), body, 0600); err != nil {
 		t.Fatal(err)
 	}
-	const test = `rule_files: [rules.yml]
+	test := `rule_files: [rules.yml]
 evaluation_interval: 30s
 tests:
 - interval: 30s
@@ -211,11 +221,17 @@ tests:
   - series: 'container_memory_working_set_bytes{job="k8s-cadvisor-pod-test",namespace="blue",pod="db-0"}'
     values: '1000+0x10'
   - series: 'container_memory_working_set_bytes{job="k8s-cadvisor-pod-test",namespace="green",pod="db-0",container="app"}'
-    values: '99+0x10'
+    values: '1048576+0x10'
   - series: 'container_spec_memory_limit_bytes{job="k8s-cadvisor-pod-test",namespace="green",pod="db-0",container="app"}'
-    values: '100+0x10'
+    values: '1048576+0x10'
+  - series: 'container_memory_working_set_bytes{job="k8s-cadvisor-pod-test",namespace="green",pod="db-0",container="POD"}'
+    values: '4096+0x10'
+  - series: 'container_memory_working_set_bytes{job="k8s-cadvisor-pod-test",namespace="green",pod="db-0",container="sandbox"}'
+    values: '4096+0x10'
+  - series: 'container_memory_working_set_bytes{job="k8s-cadvisor-pod-test",namespace="green",pod="db-0"}'
+    values: '4096+0x10'
   - series: 'container_memory_working_set_bytes{job="k8s-cadvisor-pod-test",namespace="green",pod="db-0",container="sidecar"}'
-    values: '12+0x10'
+    values: '524288+0x10'
   - series: 'container_spec_memory_limit_bytes{job="k8s-cadvisor-pod-test",namespace="green",pod="db-0",container="sidecar"}'
     values: '0+0x10'
   - series: 'container_cpu_usage_seconds_total{job="k8s-cadvisor-pod-test",namespace="blue",pod="db-0"}'
@@ -227,6 +243,11 @@ tests:
   - series: 'container_cpu_usage_seconds_total{job="k8s-cadvisor-pod-test",namespace="green",pod="db-0",container="app"}'
     values: '0+30x10'
   promql_expr_test:
+  - expr: '` + workingSet + `'
+    eval_time: 4m
+    exp_samples:
+    - labels: '{job="k8s-cadvisor-pod-test",namespace="green",pod="db-0"}'
+      value: 1.5
   - expr: 'count(ALERTS{alertstate="firing",strategy_guid="old_23",namespace="green",pod="db-0",e_guid="test_green_pod"})'
     eval_time: 4m
     exp_samples:

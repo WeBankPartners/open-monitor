@@ -22,5 +22,5 @@ func IsPodHealthMetric(metric string) bool {
 }
 
 func IsPodResourceMetric(metric string) bool {
-	return metric == "pod_cpu_used_percent" || metric == "pod_mem_used_percent"
+	return metric == "pod_cpu_used_percent" || metric == "pod_mem_used_percent" || metric == "pod_mem_working_set_mib"
 }

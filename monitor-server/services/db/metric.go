@@ -24,7 +24,7 @@ var systemMetricList = []string{"cpu_detail_percent__host", "cpu_used_percent__h
 	"mysql_buffer_status__mysql", "mysql_connect_used_percent__mysql", "mysql_requests__mysql", "mysql_threads_connected__mysql",
 	"mysql_threads_max__mysql", "net_if_in_bytes__host", "net_if_out_bytes__host", "nginx_connect_active__nginx", "nginx_handle_request__nginx",
 	"ping_alive__host", "ping_alive__ping", "ping_loss__host", "ping_loss__ping", "ping_time__host", "pod_cpu_used_percent__pod",
-	"pod_mem_used_percent__pod", "process_alive_count__host", "process_alive_count__process", "process_cpu_used_percent__host",
+	"pod_mem_used_percent__pod", "pod_mem_working_set_mib__pod", "process_alive_count__host", "process_alive_count__process", "process_cpu_used_percent__host",
 	"process_cpu_used_percent__process", "process_mem_byte__host", "process_mem_byte__process", "redis_alive__redis", "redis_client_used_percent__redis",
 	"redis_cmd_num__redis", "redis_db_keys__redis", "redis_expire_key__redis", "redis_mem_used__redis", "telnet_alive__host", "telnet_alive__telnet",
 	"tomcat_connection__java", "tomcat_request__java", "volume_used_percent__host"}

@@ -354,6 +354,9 @@ export const drawChart = function (that,config,userConfig, elId) {
           show: true,
           interval: 'auto',
           formatter: value => {
+            if (config.yaxis.unit === 'MiB') {
+              return value + ' MiB'
+            }
             let val = value
             let unit = ''
             if (val > 1024*1024*1024*1024) {

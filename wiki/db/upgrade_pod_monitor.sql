@@ -19,13 +19,32 @@ SELECT DISTINCT d.panels_group,'Pod Health',@pod_health_group FROM dashboard d
 WHERE d.dashboard_type IN ('pod','k8s') AND d.panels_group>0
   AND NOT EXISTS (SELECT 1 FROM panel WHERE group_id=d.panels_group AND chart_group=@pod_health_group);
 
--- 复用已有的六项健康指标和告警标题，不新增指标或策略。
+-- 默认健康视图只展示四项指标，崩溃和镜像拉取失败告警保留。
 INSERT INTO chart(group_id,metric,url,title,agg_type)
 SELECT @pod_health_group,m.metric,'/dashboard/chart',COALESCE(s.name,m.metric),'max'
 FROM metric m LEFT JOIN alarm_strategy s ON s.guid=CONCAT('strategy_',m.metric)
 WHERE m.monitor_type='k8s' AND m.service_group IS NULL AND m.metric IN
-  ('k8s_pod_not_ready','k8s_pod_pending','k8s_pod_failed','k8s_pod_crash_loop','k8s_pod_image_pull_error','k8s_pod_container_restarts_15m')
+  ('k8s_pod_not_ready','k8s_pod_pending','k8s_pod_failed','k8s_pod_container_restarts_15m')
   AND NOT EXISTS (SELECT 1 FROM chart WHERE group_id=@pod_health_group AND metric=m.metric);
 
 UPDATE endpoint_group SET display_name='default_k8s_group',update_time=NOW()
 WHERE guid='default_k8s_group' AND monitor_type='k8s' AND BINARY display_name='Kubernetes';
+
+DELETE c FROM chart c
+JOIN panel p ON p.chart_group=c.group_id
+JOIN dashboard d ON d.panels_group=p.group_id
+WHERE d.dashboard_type IN ('pod','k8s') AND p.title='Pod Health' AND p.service_group IS NULL
+  AND c.metric IN ('k8s_pod_crash_loop','k8s_pod_image_pull_error');
+
+-- pod.memory 展示工作集用量。仅将旧版按 Pod IP 匹配的兼容公式升级为按命名空间查询。
+INSERT INTO metric(guid,metric,monitor_type,prom_expr,create_user,update_user,create_time,update_time)
+VALUES ('pod_mem_working_set_mib__pod','pod_mem_working_set_mib','pod',
+  'sum by (job, namespace, pod) (container_memory_working_set_bytes{pod="$pod",namespace="$k8s_namespace",job="k8s-cadvisor-$k8s_cluster",container!="",container!~"POD|sandbox"}) / 1048576','system','system',NOW(),NOW())
+ON DUPLICATE KEY UPDATE prom_expr=IF(BINARY prom_expr=
+  'sum by (job, namespace, pod) (container_memory_working_set_bytes{pod="$pod",job="k8s-cadvisor-$k8s_cluster",container!="",container!~"POD|sandbox"}) / 1048576 and on (namespace, pod) kube_pod_info{job="k8s-state-metrics",pod="$pod",pod_ip="$ip"}',
+  VALUES(prom_expr),prom_expr);
+
+UPDATE chart c JOIN panel p ON p.chart_group=c.group_id JOIN dashboard d ON d.panels_group=p.group_id
+SET c.metric='pod_mem_working_set_mib',c.unit='MiB'
+WHERE d.dashboard_type='pod' AND p.title='pod' AND p.service_group IS NULL
+  AND c.title='pod.memory' AND c.metric='pod_mem_used_percent' AND c.unit='%';
